@@ -4,6 +4,11 @@
 </div>
 {% endif %}
 
+<p id="squareup-payment-feedback" role="status" aria-live="polite">{{ squareup_checkout_error }}</p>
+<button id="squareup-check-status" type="button" class="btn btn-default"{% if not squareup_status_available %} hidden{% endif %}>{{ text_squareup_check }}</button>
+<button id="squareup-reload" type="button" class="btn btn-default" hidden>{{ text_squareup_reload }}</button>
+
+{% if not squareup_checkout_error %}
 <!-- container for the Square card form which will be in an iframe -->
 <div id="card-container"></div>
 
@@ -14,16 +19,61 @@
 {% else %}
 <script type="text/javascript" src="https://web.squarecdn.com/v1/square.js"></script>
 {% endif %}
+{% endif %}
 
 <script type="text/javascript">
 (function() {
+    const feedback = document.getElementById('squareup-payment-feedback');
+    const statusButton = document.getElementById('squareup-check-status');
+    const reloadButton = document.getElementById('squareup-reload');
+    const cardButton = document.getElementById('card-button');
+    const verifyMessage = '{{ error_squareup_verify|escape('js') }}';
+
+    function awaitingVerification() {
+        feedback.textContent = verifyMessage;
+        statusButton.hidden = false;
+        reloadButton.hidden = true;
+    }
+
+    function showResult(json) {
+        if (json.redirect) {
+            window.location.assign(json.redirect);
+        } else if (json.error) {
+            feedback.textContent = json.error;
+            statusButton.hidden = !json.processing;
+            reloadButton.hidden = !json.reload;
+            if (cardButton && json.retry) {
+                cardButton.disabled = false;
+            }
+        } else {
+            awaitingVerification();
+        }
+    }
+
+    reloadButton.addEventListener('click', function() { window.location.reload(); });
+    statusButton.addEventListener('click', function() {
+        statusButton.disabled = true;
+        $.ajax({
+            url: '{{ squareup_payment_status|escape('js') }}',
+            type: 'post',
+            dataType: 'json',
+            success: showResult,
+            error: awaitingVerification,
+            complete: function() { statusButton.disabled = false; }
+        });
+    });
+
+    if (!cardButton) {
+        return;
+    }
+
     async function initializeSquare() {
         try {
             const payments = Square.payments('{{ application_id }}', '{{ location_id }}');
             const card = await payments.card();
             await card.attach('#card-container');
 
-            document.getElementById('card-button').addEventListener('click', async (event) => {
+            cardButton.addEventListener('click', async (event) => {
                 event.preventDefault();  // Prevent OpenCart from submitting the form early
                 event.stopPropagation(); // Stop event from bubbling up to other handlers
                 event.stopImmediatePropagation(); // Prevent other OpenCart listeners on this same button
@@ -69,26 +119,16 @@
                         if (verificationResult && verificationResult.token) {
                             // 3. Send BOTH tokens to the PHP controller
                             $.ajax({
-                                url: '{{ squareup_process_payment }}',
+                                url: '{{ squareup_process_payment|escape('js') }}',
                                 type: 'post',
                                 data: { 
                                     source_id: String(result.token).trim(),
-                                    verification_token: String(verificationResult.token).trim()
+                                    verification_token: String(verificationResult.token).trim(),
+                                    squareup_form: '{{ squareup_form|escape('js') }}'
                                 },
                                 dataType: 'json',
-                                success: function(json) {
-                                    if (json['error']) {
-                                        alert(json['error']);
-                                        btn.disabled = false;
-                                    } else if (json['redirect']) {
-                                        location = json['redirect'];	
-                                    }
-                                },
-                                error: function(xhr, ajaxOptions, thrownError) {
-                                    console.error(xhr.responseText);
-                                    alert(thrownError + "\r\n" + xhr.statusText + "\r\n" + xhr.responseText);
-                                    btn.disabled = false;
-                                }
+                                success: showResult,
+                                error: awaitingVerification
                             });
                         } else {
                             // This catches cancellations, failed OTP inputs, and validation timeouts

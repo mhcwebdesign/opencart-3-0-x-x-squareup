@@ -66,6 +66,14 @@ class ControllerExtensionPaymentSquareup extends Controller {
 		}        
 
 		if ($this->request->server['REQUEST_METHOD'] == 'POST' && $this->validate()) {
+			try {
+				$this->installPaymentAttempts();
+			} catch (\Throwable $failure) {
+				$this->pushAlert(array('type' => 'danger', 'icon' => 'exclamation-circle',
+					'text' => $this->language->get('error_squareup_attempt_schema')));
+				$this->response->redirect($this->url->link('extension/payment/squareup', 'user_token=' . $this->session->data['user_token'], true));
+				return;
+			}
 			$this->model_setting_setting->editSetting('payment_squareup', array_merge($previous_setting, $this->request->post));
 
 			$this->session->data['success'] = $this->language->get('text_success');
@@ -257,6 +265,7 @@ class ControllerExtensionPaymentSquareup extends Controller {
 		$data['action_save_auth'] = html_entity_decode($this->url->link('extension/payment/squareup', 'user_token=' . $this->session->data['user_token'] . '&save_and_auth=1', true));
 		$data['cancel'] = html_entity_decode($this->url->link('marketplace/extension', 'user_token=' . $this->session->data['user_token'] . '&type=payment', true));
 		$data['url_list_payments'] = html_entity_decode($this->url->link('extension/payment/squareup/payments', 'user_token=' . $this->session->data['user_token'] . '&page={PAGE}', true));
+		$data['url_payment_recovery'] = $this->url->link('extension/payment/squareup/recovery', 'user_token=' . $this->session->data['user_token'], true);
 
 		$this->load->model('localisation/language');
 		$data['languages'] = array();
@@ -1096,6 +1105,90 @@ class ControllerExtensionPaymentSquareup extends Controller {
 		return $this->load->view('extension/payment/squareup_order', $data);
 	}
 
+	public function recovery() {
+		$this->load->language('extension/payment/squareup');
+		$this->response->addHeader('Cache-Control: no-store');
+		if (!$this->user->hasPermission('modify', 'extension/payment/squareup')) {
+			$this->response->redirect($this->url->link('extension/payment/squareup', 'user_token=' . $this->session->data['user_token'], true));
+			return;
+		}
+		$this->load->model('setting/store');
+		$this->load->model('setting/setting');
+		$stores = array(0 => $this->config->get('config_name'));
+		foreach ($this->model_setting_store->getStores() as $store) {
+			$stores[(int)$store['store_id']] = $store['name'];
+		}
+		$store_id = (int)($this->request->get['store_id'] ?? 0);
+		$store_id = isset($stores[$store_id]) ? $store_id : 0;
+		$token_query = 'user_token=' . $this->session->data['user_token'];
+		$data['stores'] = array();
+		foreach ($stores as $id => $name) {
+			$data['stores'][] = array('name' => $name, 'active' => $id === $store_id,
+				'url' => $this->url->link('extension/payment/squareup/recovery', $token_query . '&store_id=' . $id, true));
+		}
+		$data['action'] = $this->url->link('extension/payment/squareup/recovery', $token_query . '&store_id=' . $store_id, true);
+		$data['back'] = $this->url->link('extension/payment/squareup', $token_query, true);
+		$data['attempts'] = array();
+		$data['order_filter'] = (int)($this->request->get['order_id'] ?? 0);
+		$data['store_id'] = $store_id;
+		$data['user_token'] = $this->session->data['user_token'];
+		try {
+			require_once DIR_SYSTEM . 'library/squareup/payment_attempt.php';
+			$attempts = new \Squareup\PaymentAttempt($this->db);
+			$attempts->verifyStorage();
+			if ($this->request->server['REQUEST_METHOD'] === 'POST') {
+				$attempt = $attempts->get($this->request->post['attempt_id'] ?? 0);
+				$payment_id = $this->request->post['payment_id'] ?? '';
+				if (!$attempt || (int)$attempt['store_id'] !== $store_id
+					|| !is_string($payment_id) || !preg_match('/\A[\x21-\x7e]{1,192}\z/', $payment_id)) {
+					throw new \RuntimeException('Invalid Square recovery request');
+				}
+				$this->load->library('squareup');
+				$settings = array_replace($this->model_setting_setting->getSetting('payment_squareup', 0),
+					$this->model_setting_setting->getSetting('payment_squareup', $store_id));
+				$access_token = $this->squareup->attemptAccessToken($attempt, $settings);
+				$remote = $this->squareup->getPayment($access_token, $payment_id, (bool)$attempt['sandbox']);
+				if (($remote['payment']['id'] ?? '') !== $payment_id) {
+					throw new \RuntimeException('Square payment was not found');
+				}
+				$stage = $this->request->post['stage'] ?? '';
+				if ($stage && (empty($this->request->post['confirm_stage']) || !$attempt['local_payment_id']
+					|| strtotime($attempt['updated_at'] . ' UTC') > time() - 300)) {
+					throw new \RuntimeException('The local stage is not eligible for acknowledgment');
+				}
+				$verified = $attempts->observe($attempt['attempt_id'], $remote['payment'], $this->user->getId());
+				if ($stage) {
+					$history = $stage === 'history_stage' && (int)$verified['history_stage'] === 1;
+					$recurring = $stage === 'recurring_stage' && (int)$verified['history_stage'] === 2
+						&& $verified['intent'] === 'CHARGE_AND_STORE' && (int)$verified['recurring_stage'] < 2;
+					if ((!$history && !$recurring)
+						|| !$attempts->advanceStage($verified['attempt_id'], $stage, (int)$attempt[$stage], 2, $this->user->getId())) {
+						throw new \RuntimeException('The local stage could not be acknowledged');
+					}
+					$attempts->finish($verified['attempt_id']);
+				}
+				$this->log->write('Square recovery: attempt #' . (int)$verified['attempt_id'] . ', operator #' .
+					(int)$this->user->getId() . ', action ' . ($stage ?: 'verify') . ', state ' . $verified['state']);
+				$data['notice'] = $this->language->get('text_squareup_recovery_verified');
+			}
+			$data['attempts'] = $attempts->recoveryList($store_id, $data['order_filter']);
+		} catch (\Throwable $failure) {
+			$data['error'] = $this->language->get('error_squareup_recovery');
+		}
+		$this->document->setTitle($this->language->get('text_squareup_recovery'));
+		$data['header'] = $this->load->controller('common/header');
+		$data['column_left'] = $this->load->controller('common/column_left');
+		$data['footer'] = $this->load->controller('common/footer');
+		$this->response->setOutput($this->load->view('extension/payment/squareup_recovery', $data));
+	}
+
+	private function installPaymentAttempts() {
+		require_once DIR_SYSTEM . 'library/squareup/payment_attempt.php';
+		$attempts = new \Squareup\PaymentAttempt($this->db);
+		$attempts->install();
+		$attempts->verifyStorage();
+	}
+
 	protected function registerEventHandlers() {
 		$this->load->model('setting/event');
 		$code = 'payment_squareup';
@@ -1115,6 +1208,7 @@ class ControllerExtensionPaymentSquareup extends Controller {
 		$this->load->model('extension/payment/squareup');
 		
 		$this->model_extension_payment_squareup->createTables();
+		$this->installPaymentAttempts();
 
 		$this->registerEventHandlers();
 	}

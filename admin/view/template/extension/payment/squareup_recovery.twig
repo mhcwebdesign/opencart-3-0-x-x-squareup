@@ -1,0 +1,57 @@
+{{ header }}
+{{ column_left }}
+<div id="content">
+    <div class="page-header">
+        <div class="container-fluid">
+            <div class="pull-right"><a href="{{ back }}" class="btn btn-default">{{ button_back }}</a></div>
+            <h1>{{ text_squareup_recovery }}</h1>
+        </div>
+    </div>
+    <div class="container-fluid">
+        {% if error %}<p class="alert alert-danger">{{ error }}</p>{% endif %}
+        {% if notice %}<p class="alert alert-success">{{ notice }}</p>{% endif %}
+        <p>{{ text_squareup_recovery_help }}</p>
+        <div class="btn-group">
+            {% for store in stores %}
+            <a href="{{ store.url }}" class="btn btn-default{% if store.active %} active{% endif %}">{{ store.name|e }}</a>
+            {% endfor %}
+        </div>
+        <form action="index.php" method="get" class="form-inline">
+            <input type="hidden" name="route" value="extension/payment/squareup/recovery">
+            <input type="hidden" name="user_token" value="{{ user_token|e }}">
+            <input type="hidden" name="store_id" value="{{ store_id }}">
+            <label for="square-recovery-order">{{ text_squareup_recovery_order }}</label>
+            <input id="square-recovery-order" name="order_id" value="{{ order_filter ?: '' }}" type="number" min="1">
+            <button type="submit" class="btn btn-default">{{ button_filter }}</button>
+        </form>
+        {% for attempt in attempts %}
+        <div class="panel panel-default">
+            <div class="panel-heading">
+                #{{ attempt.attempt_id }} · {{ text_squareup_recovery_order }} {{ attempt.order_id }} · {{ attempt.state|e }}
+            </div>
+            <div class="panel-body">
+                <p>{{ attempt.created_at|e }} UTC · {{ attempt.sandbox ? 'Sandbox' : 'Live' }} · {{ attempt.location_id|e }} · {{ attempt.reference_id|e }}</p>
+                <form action="{{ action }}" method="post">
+                    <input type="hidden" name="attempt_id" value="{{ attempt.attempt_id }}">
+                    <label for="square-payment-{{ attempt.attempt_id }}">{{ text_squareup_recovery_payment_id }}</label>
+                    <input id="square-payment-{{ attempt.attempt_id }}" name="payment_id" value="{{ attempt.payment_id|e }}" required maxlength="192">
+                    <button type="submit" class="btn btn-primary">{{ text_squareup_recovery_verify }}</button>
+                    {% if attempt.history_stage == 1 or (attempt.history_stage == 2 and attempt.intent == 'CHARGE_AND_STORE' and attempt.recurring_stage < 2) %}
+                    <div class="checkbox">
+                        <label><input type="checkbox" name="confirm_stage" value="1"> {{ text_squareup_recovery_confirm }}</label>
+                    </div>
+                    {% if attempt.history_stage == 1 %}
+                    <button type="submit" name="stage" value="history_stage" class="btn btn-default">{{ text_squareup_recovery_history }}</button>
+                    {% else %}
+                    <button type="submit" name="stage" value="recurring_stage" class="btn btn-default">{{ text_squareup_recovery_recurring }}</button>
+                    {% endif %}
+                    {% endif %}
+                </form>
+            </div>
+        </div>
+        {% else %}
+        <p>{{ text_squareup_recovery_empty }}</p>
+        {% endfor %}
+    </div>
+</div>
+{{ footer }}

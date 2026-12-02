@@ -71,65 +71,42 @@ class ModelExtensionPaymentSquareup extends Model {
 	}
 
 	public function addPayment($payment, $merchant_id, $order_id, $user_agent, $ip) {
-		$card_fingerprint = '';
-		if (!empty($payment['payment']['card_details']['card']['fingerprint'])) {
-			$card_fingerprint = $payment['payment']['card_details']['card']['fingerprint'];
+		$payment = $payment['payment'];
+		$values = array(
+			'opencart_order_id' => (int)$order_id,
+			'payment_id' => $payment['id'],
+			'merchant_id' => $merchant_id,
+			'location_id' => $payment['location_id'],
+			'order_id' => $payment['order_id'] ?? '',
+			'customer_id' => $payment['customer_id'] ?? '',
+			'created_at' => $payment['created_at'],
+			'updated_at' => $payment['updated_at'],
+			'amount' => (int)$payment['amount_money']['amount'],
+			'currency' => $payment['amount_money']['currency'],
+			'status' => $payment['status'],
+			'source_type' => $payment['source_type'] ?? '',
+			'square_product' => $payment['application_details']['square_product'] ?? '',
+			'application_id' => $payment['application_details']['application_id'] ?? '',
+			'refunded_amount' => (int)($payment['refunded_money']['amount'] ?? 0),
+			'refunded_currency' => $payment['refunded_money']['currency'] ?? '',
+			'card_fingerprint' => $payment['card_details']['card']['fingerprint'] ?? '',
+			'ip' => $ip,
+			'user_agent' => $user_agent,
+		);
+		$address_fields = array('first_name', 'last_name', 'address_line_1', 'address_line_2', 'address_line_3',
+			'locality', 'sublocality', 'sublocality_2', 'sublocality_3', 'administrative_district_level_1',
+			'administrative_district_level_2', 'administrative_district_level_3', 'postal_code');
+		foreach ($address_fields as $field) {
+			$values[$field] = $payment['billing_address'][$field] ?? '';
 		}
-		$billing_address = array();
-		if (!empty($payment['payment']['billing_address'])) {
-			$billing_address = $payment['payment']['billing_address'];
+		$values['country'] = $payment['billing_address']['country'] ?? 'ZZ';
+
+		$fields = array();
+		foreach ($values as $field => $value) {
+			$fields[] = "`" . $field . "`='" . $this->db->escape((string)$value) . "'";
 		}
-		$sql  = "INSERT INTO `" . DB_PREFIX . "squareup_payment` SET ";
-		$sql .= "`opencart_order_id`='".(int)$order_id."', ";
-		$sql .= "`payment_id`='".$this->db->escape($payment['payment']['id'])."', ";
-		$sql .= "`merchant_id`='".$this->db->escape($merchant_id)."', ";
-		$sql .= "`location_id`='".$this->db->escape($payment['payment']['location_id'])."', ";
-		$sql .= "`order_id`='".$this->db->escape($payment['payment']['order_id'])."', ";
-		$sql .= "`customer_id`='".(isset($payment['payment']['customer_id']) ? $this->db->escape($payment['payment']['customer_id']) : '')."', ";
-		$sql .= "`created_at`='".$this->db->escape($payment['payment']['created_at'])."', ";
-		$sql .= "`updated_at`='".$this->db->escape($payment['payment']['updated_at'])."', ";
-		$sql .= "`amount`=".(int)$payment['payment']['amount_money']['amount'].", ";
-		$sql .= "`currency`='".$this->db->escape($payment['payment']['amount_money']['currency'])."', ";
-		$sql .= "`status`='".$this->db->escape($payment['payment']['status'])."', ";
-		$sql .= "`source_type`='".$this->db->escape($payment['payment']['source_type'])."', ";
-		$sql .= "`square_product`='".$this->db->escape($payment['payment']['application_details']['square_product'])."', ";
-		$sql .= "`application_id`='".$this->db->escape($payment['payment']['application_details']['application_id'])."', ";
-		$sql .= "`refunded_amount`=0, ";
-		$sql .= "`refunded_currency`='', ";
-		$sql .= "`card_fingerprint`='".$this->db->escape($card_fingerprint)."', ";
-		if ($billing_address) {
-			$first_name = isset($billing_address['first_name']) ? $billing_address['first_name'] : '';
-			$last_name = isset($billing_address['last_name']) ? $billing_address['last_name'] : '';
-			$address_line_1 = isset($billing_address['address_line_1']) ? $billing_address['address_line_1'] : '';
-			$address_line_2 = isset($billing_address['address_line_2']) ? $billing_address['address_line_2'] : '';
-			$address_line_3 = isset($billing_address['address_line_3']) ? $billing_address['address_line_3'] : '';
-			$locality = isset($billing_address['locality']) ? $billing_address['locality'] : '';
-			$sublocality = isset($billing_address['sublocality']) ? $billing_address['sublocality'] : '';
-			$sublocality_2 = isset($billing_address['sublocality_2']) ? $billing_address['sublocality_2'] : '';
-			$sublocality_3 = isset($billing_address['sublocality_3']) ? $billing_address['sublocality_3'] : '';
-			$administrative_district_level_1 = isset($billing_address['administrative_district_level_1']) ? $billing_address['administrative_district_level_1'] : '';
-			$administrative_district_level_2 = isset($billing_address['administrative_district_level_2']) ? $billing_address['administrative_district_level_2'] : '';
-			$administrative_district_level_3 = isset($billing_address['administrative_district_level_3']) ? $billing_address['administrative_district_level_3'] : '';
-			$postal_code = isset($billing_address['postal_code']) ? $billing_address['postal_code'] : '';
-			$country = isset($billing_address['country']) ? $billing_address['country'] : '';
-			$sql .= "`first_name`='".$this->db->escape($first_name)."', ";
-			$sql .= "`last_name`='".$this->db->escape($last_name)."', ";
-			$sql .= "`address_line_1`='".$this->db->escape($address_line_1)."', ";
-			$sql .= "`address_line_2`='".$this->db->escape($address_line_2)."', ";
-			$sql .= "`address_line_3`='".$this->db->escape($address_line_3)."', ";
-			$sql .= "`locality`='".$this->db->escape($locality)."', ";
-			$sql .= "`sublocality`='".$this->db->escape($sublocality)."', ";
-			$sql .= "`sublocality_2`='".$this->db->escape($sublocality_2)."', ";
-			$sql .= "`sublocality_3`='".$this->db->escape($sublocality_3)."', ";
-			$sql .= "`administrative_district_level_1`='".$this->db->escape($administrative_district_level_1)."', ";
-			$sql .= "`administrative_district_level_2`='".$this->db->escape($administrative_district_level_2)."', ";
-			$sql .= "`administrative_district_level_3`='".$this->db->escape($administrative_district_level_3)."', ";
-			$sql .= "`postal_code`='".$this->db->escape($postal_code)."', ";
-			$sql .= "`country`='".$this->db->escape($country)."', ";
-		}
-		$sql .= "`ip`='".$this->db->escape($ip)."', ";
-		$sql .= "`user_agent`='".$this->db->escape($user_agent)."';";
-		$this->db->query($sql);
+		@$this->db->query("INSERT INTO `" . DB_PREFIX . "squareup_payment` SET " . implode(', ', $fields));
+		return $this->db->getLastId();
 	}
 
 	public function updatePaymentCustomerId($payment_id, $customer_id) {
@@ -516,7 +493,7 @@ class ModelExtensionPaymentSquareup extends Model {
 		return true;
 	}
 
-	public function getAmountAndCurrency($order_amount) {
+	public function getAmountAndCurrency($order_amount, $location = null) {
 		// get OpenCart default currency and its total amount
 		$currency = $this->config->get('config_currency');
 		$amount = $order_amount;
@@ -531,11 +508,13 @@ class ModelExtensionPaymentSquareup extends Model {
 
 		// if there is a location and its currency is also available on this OpenCart server
 		// then use that one for the quick_pay page
-		$this->load->library('squareup');
-		try {
-			$location = $this->squareup->retrieveLocation($access_token, $location_id);
-		} catch (\Squareup\Exception $e) {
-			$location = null;
+		if ($location === null) {
+			$this->load->library('squareup');
+			try {
+				$location = $this->squareup->retrieveLocation($access_token, $location_id);
+			} catch (\Squareup\Exception $e) {
+				$location = null;
+			}
 		}
 		if (isset($location['location']['currency'])) {
 			$this->load->model('localisation/currency');
