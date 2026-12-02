@@ -1,5 +1,18 @@
 <?php
 
+$_['text_squareup_recovery'] = 'Square payment recovery';
+$_['text_squareup_recovery_help'] = 'Find the payment in the recorded Square account and match the reference before entering its payment ID.';
+$_['text_squareup_recovery_verified'] = 'Square payment verified. Check the attempt state before taking further action.';
+$_['text_squareup_recovery_empty'] = 'No payments require review for this store.';
+$_['text_squareup_recovery_payment_id'] = 'Square payment ID';
+$_['text_squareup_recovery_verify'] = 'Verify with Square';
+$_['text_squareup_recovery_confirm'] = 'I verified and reconciled the local effects, and the original request is no longer running.';
+$_['text_squareup_recovery_history'] = 'Acknowledge order history';
+$_['text_squareup_recovery_recurring'] = 'Acknowledge recurring setup';
+$_['text_squareup_recovery_order'] = 'OpenCart order ID';
+$_['error_squareup_recovery'] = 'Recovery could not be completed. Check the attempt, Square account, payment ID and local stages.';
+$_['error_squareup_attempt_schema'] = 'Square settings were not saved. Check database permissions and make sure the Square payment tables use InnoDB.';
+
 // Heading
 $_['heading_title']                                     = 'Square';
 $_['heading_title_payment']                             = 'View Payment #%s';

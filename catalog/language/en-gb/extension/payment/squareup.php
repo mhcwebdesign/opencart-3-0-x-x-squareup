@@ -1,4 +1,12 @@
 <?php
+
+$_['text_squareup_check'] = 'Check payment status';
+$_['text_squareup_reload'] = 'Reload checkout';
+$_['error_squareup_verify'] = 'We could not confirm the payment. Check its status or contact the store before trying again.';
+$_['error_squareup_declined'] = 'Square confirmed that this payment did not go through. Reload checkout to try again.';
+$_['error_squareup_reload'] = 'This payment form has expired. Reload checkout before entering your card details again.';
+$_['error_squareup_unavailable'] = 'Square payments are temporarily unavailable. Contact the store if the problem continues.';
+$_['error_squareup_order_recorded'] = 'The Square payment was already recorded for order #%s. Contact the store if you need help with that order.';
 // Text
 $_['text_loading']                      = 'Loading... Please wait...';
 $_['text_trial']                        = '%s every %s %s for %s payments then ';

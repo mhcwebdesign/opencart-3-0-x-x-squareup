@@ -42,7 +42,9 @@ class Squareup {
 
 	public function api($request_data) {
 		$is_sandbox = false;
-		if (isset($request_data['token'])) {
+		if (isset($request_data['sandbox'])) {
+			$is_sandbox = $request_data['sandbox'];
+		} elseif (isset($request_data['token'])) {
 			if ($request_data['token'] == $this->config->get('payment_squareup_sandbox_token')) {
 				$is_sandbox = true;
 			}
@@ -58,7 +60,9 @@ class Squareup {
 
 		$curl_options = array(
 			CURLOPT_URL => $url,
-			CURLOPT_RETURNTRANSFER => true
+			CURLOPT_RETURNTRANSFER => true,
+			CURLOPT_CONNECTTIMEOUT => 10,
+			CURLOPT_TIMEOUT => 30
 		);
 
 		if (!empty($request_data['content_type'])) {
@@ -137,33 +141,25 @@ class Squareup {
 		$this->debug("SQUAREUP DEBUG START...");
 		$this->debug("SQUAREUP METHOD: " . $request_data['method']);
 		$this->debug("SQUAREUP ENDPOINT: " . $curl_options[CURLOPT_URL]);
-		$this->debug("SQUAREUP HEADERS: " . print_r($curl_options[CURLOPT_HTTPHEADER], true));
-		$this->debug("SQUAREUP PARAMS: " . $params);
 
 		// Fire off the request
 		$ch = curl_init();
 		curl_setopt_array($ch, $curl_options);
 		$result = curl_exec($ch);
+		$http_status = (int)curl_getinfo($ch, CURLINFO_HTTP_CODE);
+		$curl_error = curl_errno($ch);
+		curl_close($ch);
+		$this->debug("SQUAREUP HTTP STATUS: " . $http_status);
 
-		if ($result) {
-			$this->debug("SQUAREUP RESULT: " . $result);
-
-			curl_close($ch);
-
-			$return = json_decode($result, true);
-
-			if (!empty($return['errors'])) {
-				throw new \Squareup\Exception($this->registry, $return['errors']);
-			} else {
-				return $return;
-			}
-		} else {
-			$info = curl_getinfo($ch);
-
-			curl_close($ch);
-
-			throw new \Squareup\Exception($this->registry, "CURL error. Info: " . print_r($info, true), true);
+		if ($result === false) {
+			throw new \Squareup\Exception($this->registry, 'Square connection error (cURL ' . $curl_error . ')', true, $http_status);
 		}
+		$return = json_decode($result, true);
+		if ($http_status < 200 || $http_status >= 300 || !is_array($return) || !empty($return['errors'])) {
+			$errors = !empty($return['payment']) ? 'Unexpected Square payment response' : ($return['errors'] ?? 'Invalid Square API response');
+			throw new \Squareup\Exception($this->registry, $errors, false, $http_status);
+		}
+		return $return;
 	}
 
     public function verifyToken($access_token) {
@@ -234,12 +230,13 @@ class Squareup {
 		return $locations;
 	}
 
-	public function retrieveLocation($access_token, $location_id) {
+	public function retrieveLocation($access_token, $location_id, $sandbox = null) {
 		// see https://developer.squareup.com/reference/square/locations-api/retrieve-location
 		$request_data = array(
 			'method' => 'GET',
-			'endpoint' => self::ENDPOINT_LOCATIONS.'/'.$location_id,
+			'endpoint' => self::ENDPOINT_LOCATIONS.'/'.rawurlencode($location_id),
 			'auth_type' => 'Bearer',
+			'sandbox' => $sandbox,
 			'token' => $access_token
 		);
 		$api_result = $this->api($request_data);
@@ -282,16 +279,32 @@ class Squareup {
 		return isset($api_result['order']) ? $api_result : null;
 	}
 
-	public function getPayment($access_token, $payment_id) {
+	public function getPayment($access_token, $payment_id, $sandbox = null) {
 		// see https://developer.squareup.com/reference/square/payments-api/get-payment
 		$request_data = array(
 			'method' => 'GET',
-			'endpoint' => self::ENDPOINT_PAYMENTS.'/'.$payment_id,
+			'endpoint' => self::ENDPOINT_PAYMENTS.'/'.rawurlencode($payment_id),
 			'auth_type' => 'Bearer',
+			'sandbox' => $sandbox,
 			'token' => $access_token
 		);
 		$api_result = $this->api($request_data);
 		return isset($api_result['payment']) ? $api_result : null;
+	}
+
+	public function attemptAccessToken($attempt, $settings = null) {
+		$sandbox = (bool)$attempt['sandbox'];
+		$key = $sandbox ? 'payment_squareup_sandbox_token' : 'payment_squareup_access_token';
+		$token = $settings === null ? $this->config->get($key) : ($settings[$key] ?? '');
+		if (!$token) {
+			throw new \RuntimeException('Original Square credentials are unavailable');
+		}
+		$result = $this->retrieveLocation($token, $attempt['location_id'], $sandbox);
+		if (($result['location']['id'] ?? '') !== $attempt['location_id']
+			|| ($result['location']['merchant_id'] ?? '') !== $attempt['merchant_id']) {
+			throw new \RuntimeException('Square recovery merchant does not match');
+		}
+		return $token;
 	}
 
 	public function createPaymentLink($access_token, $amount, $currency, $redirect_url, $billing_address, $email, $phone, $item_summary) {
@@ -538,22 +551,34 @@ class Squareup {
 	}
 
 	public function createPayment($access_token, $amount, $currency, $billing_address, $email, $phone, $source_id, $reference_id, $statement_description_identifier, $customer_id='', $verification_token='') {
-		// see https://developer.squareup.com/reference/square/payments-api/create-payment
 		$is_sandbox = $this->config->get('payment_squareup_enable_sandbox') ? true : false;
 		$location_id = ($is_sandbox) ? $this->config->get('payment_squareup_sandbox_location_id') : $this->config->get('payment_squareup_location_id');
-		$idempotency_key = bin2hex(random_bytes(16));
-//		$autocomplete = !$this->cart->hasRecurringProducts() && $this->config->get('payment_squareup_delay_capture');
-		$autocomplete = $this->config->get('payment_squareup_delay_capture') ? false : true;
+		return $this->submitPayment($access_token, $this->lowestDenomination($amount, $currency), $currency, $billing_address, $email,
+			$source_id, $reference_id, $statement_description_identifier, $customer_id, $verification_token,
+			bin2hex(random_bytes(16)), null, $location_id, !$this->config->get('payment_squareup_delay_capture'));
+	}
 
+	public function createCheckoutPayment($access_token, $attempt, $billing_address, $email, $source_id, $statement_description_identifier, $verification_token) {
+		if (!preg_match('/\A[a-f0-9]{32}\z/', $attempt['idempotency_key'] ?? '') || empty($access_token) || strpos($source_id, 'ccof:') === 0) {
+			throw new \InvalidArgumentException('Invalid guarded Square payment request');
+		}
+		return $this->submitPayment($access_token, (int)$attempt['amount'], $attempt['currency'], $billing_address, $email,
+			$source_id, $attempt['reference_id'], $statement_description_identifier, '', $verification_token,
+			$attempt['idempotency_key'], (bool)$attempt['sandbox'], $attempt['location_id'], (bool)$attempt['autocomplete']);
+	}
+
+	private function submitPayment($access_token, $amount_minor, $currency, $billing_address, $email, $source_id, $reference_id,
+		$statement_description_identifier, $customer_id, $verification_token, $idempotency_key, $sandbox, $location_id, $autocomplete) {
 		$request_data = array(
 			'method' => 'POST',
 			'endpoint' => self::ENDPOINT_PAYMENTS,
 			'auth_type' => 'Bearer',
+			'sandbox' => $sandbox,
 			'token' => $access_token,
 			'parameters' => array(
 				'idempotency_key' => $idempotency_key,
 				'amount_money' => array(
-					'amount' => $this->lowestDenomination($amount, $currency),
+					'amount' => $amount_minor,
 					'currency' => $currency
 				),
 				'source_id' => $source_id,
@@ -562,7 +587,6 @@ class Squareup {
 				'reference_id' => $reference_id,
 				'billing_address' => ($billing_address) ? $billing_address : array(),
 				'buyer_email_address' => $email,
-//				'buyer_phone_number' => $phone,
 				'statement_description_identifier' => $statement_description_identifier,
 				'customer_details' => array(
 					'customer_initiated' => true,

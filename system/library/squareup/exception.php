@@ -11,6 +11,7 @@ class Exception extends \Exception {
     private $language;
     private $errors;
     private $isCurlError;
+    private $httpStatus;
 
     private $overrideFields = array(
         'billing_address.country',
@@ -19,9 +20,10 @@ class Exception extends \Exception {
         'phone_number'
     );
 
-    public function __construct($registry, $errors, $is_curl_error = false) {
+    public function __construct($registry, $errors, $is_curl_error = false, $http_status = 0) {
         $this->errors = $errors;
         $this->isCurlError = $is_curl_error;
+        $this->httpStatus = $http_status;
         $this->config = $registry->get('config');
         $this->log = $registry->get('log');
         $this->language = $registry->get('language');
@@ -29,7 +31,7 @@ class Exception extends \Exception {
         $message = $this->concatErrors();
 
         if ($this->config->get('config_error_log')) {
-            $this->log->write($message);
+            $this->log->write('Square API error (HTTP ' . $http_status . ')');
         }
 
         parent::__construct($message);
@@ -37,6 +39,16 @@ class Exception extends \Exception {
 
     public function isCurlError() {
         return $this->isCurlError;
+    }
+
+    public function isDefinitiveCheckoutDecline() {
+        if ($this->httpStatus !== 400 || !is_array($this->errors) || count($this->errors) !== 1) {
+            return false;
+        }
+        return in_array($this->errors[0]['code'] ?? '', array(
+            'GENERIC_DECLINE', 'INSUFFICIENT_FUNDS', 'CVV_FAILURE', 'ADDRESS_VERIFICATION_FAILURE',
+            'EXPIRATION_FAILURE', 'CARD_EXPIRED'
+        ), true);
     }
 
     public function isAccessTokenRevoked() {
@@ -50,7 +62,7 @@ class Exception extends \Exception {
     protected function errorCodeExists($code) {
         if (is_array($this->errors)) {
             foreach ($this->errors as $error) {
-                if ($error['code'] == $code) {
+                if (($error['code'] ?? '') === $code) {
                     return true;
                 }
             }
@@ -68,7 +80,7 @@ class Exception extends \Exception {
             return $this->overrideError($error['field']);
         }
 
-        $message = $error['detail'];
+        $message = $error['detail'] ?? 'Square API request failed';
 
         if (!empty($error['field'])) {
             $message .= sprintf($this->language->get('squareup_error_field'), $error['field']);

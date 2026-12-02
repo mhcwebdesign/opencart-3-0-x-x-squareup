@@ -14,13 +14,13 @@ function squareup_chdir($current_dir) {
     return $root_dir;
 }
 
-function squareup_define_route() {
-    define('SQUAREUP_ROUTE', 'extension/recurring/squareup/recurring');
+function squareup_define_route($route) {
+    define('SQUAREUP_ROUTE', $route);
 
     $_GET['route'] = SQUAREUP_ROUTE;
 }
 
-function squareup_init($current_dir) {
+function squareup_init($current_dir, $route = 'extension/recurring/squareup/recurring') {
     global $argc, $argv;
 
     // Validate environment
@@ -42,7 +42,7 @@ function squareup_init($current_dir) {
     // Change root dir
     $root_dir = squareup_chdir($current_dir);
 
-    squareup_define_route();
+    squareup_define_route($route);
 
     if (file_exists($root_dir . '/index.php')) {
         return $root_dir . '/index.php';
