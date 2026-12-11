@@ -58,7 +58,9 @@ class Squareup {
 
 		$curl_options = array(
 			CURLOPT_URL => $url,
-			CURLOPT_RETURNTRANSFER => true
+			CURLOPT_RETURNTRANSFER => true,
+			CURLOPT_CONNECTTIMEOUT => 10,
+			CURLOPT_TIMEOUT => 30
 		);
 
 		if (!empty($request_data['content_type'])) {
@@ -132,13 +134,20 @@ class Squareup {
 			$curl_options[CURLOPT_HTTPHEADER] = $added_headers;
 		}
 
+		$logged_headers = array_map(function ($header) {
+			if (stripos(ltrim($header), 'Authorization:') === 0) {
+				return 'Authorization: [REDACTED]';
+			}
+			return $header;
+		}, $curl_options[CURLOPT_HTTPHEADER]);
+
 		$this->debug("");
 		$this->debug("");
 		$this->debug("SQUAREUP DEBUG START...");
 		$this->debug("SQUAREUP METHOD: " . $request_data['method']);
 		$this->debug("SQUAREUP ENDPOINT: " . $curl_options[CURLOPT_URL]);
-		$this->debug("SQUAREUP HEADERS: " . print_r($curl_options[CURLOPT_HTTPHEADER], true));
-		$this->debug("SQUAREUP PARAMS: " . $params);
+		$this->debug("SQUAREUP HEADERS: " . print_r($logged_headers, true));
+		$this->debug("SQUAREUP PARAMS: " . $this->redacted_secrets($params));
 
 		// Fire off the request
 		$ch = curl_init();
@@ -146,7 +155,7 @@ class Squareup {
 		$result = curl_exec($ch);
 
 		if ($result) {
-			$this->debug("SQUAREUP RESULT: " . $result);
+			$this->debug("SQUAREUP RESULT: " . $this->redacted_secrets($result));
 
 			curl_close($ch);
 
@@ -166,7 +175,29 @@ class Squareup {
 		}
 	}
 
-    public function verifyToken($access_token) {
+	protected function redacted_secrets($text) {
+		if (is_array($text)) {
+			$text = print_r($text, true);
+		}
+
+		if (!is_string($text) || $text === '') {
+			return $text;
+		}
+
+		$text = preg_replace(
+			'/"(access_token|refresh_token|client_secret)"\s*:\s*"[^"]*"/i',
+			'"$1":"[REDACTED]"',
+			$text
+		);
+
+		return preg_replace(
+			'/(^|&)(access_token|refresh_token|client_secret)=[^&]*/i',
+			'$1$2=[REDACTED]',
+			$text
+		);
+	}
+
+	public function verifyToken($access_token) {
 		// We use a quick "live" check by calling a lightweight endpoint like ListLocations. 
 		// If the call succeeds, the token is valid and active.
 		// If the call fails with a NOT_AUTHORIZED error, the token is either invalid, revoked, or expired
@@ -191,7 +222,7 @@ class Squareup {
 		return true;
 	}
 
-    public function authLink($client_id) {
+	public function authLink($client_id) {
 		$state = $this->authState();
 
 		$redirect_uri = str_replace('&amp;', '&', $this->url->link('extension/payment/squareup/oauth_callback', 'user_token=' . $this->session->data['user_token'], true));
@@ -211,7 +242,7 @@ class Squareup {
 		return self::API_URL . '/' . self::ENDPOINT_AUTH . '?' . http_build_query($params);
     }
 
-    public function listLocations($access_token, &$first_location_id) {
+	public function listLocations($access_token, &$first_location_id) {
 		// see https://developer.squareup.com/reference/square/locations-api/list-locations
 		$request_data = array(
 			'method' => 'GET',
@@ -537,11 +568,13 @@ class Squareup {
 		return $result;
 	}
 
-	public function createPayment($access_token, $amount, $currency, $billing_address, $email, $phone, $source_id, $reference_id, $statement_description_identifier, $customer_id='', $verification_token='') {
+	public function createPayment($access_token, $amount, $currency, $billing_address, $email, $phone, $source_id, $reference_id, $statement_description_identifier, $customer_id='', $verification_token='', $idempotency_key = '', $is_recurring = false) {
 		// see https://developer.squareup.com/reference/square/payments-api/create-payment
 		$is_sandbox = $this->config->get('payment_squareup_enable_sandbox') ? true : false;
 		$location_id = ($is_sandbox) ? $this->config->get('payment_squareup_sandbox_location_id') : $this->config->get('payment_squareup_location_id');
-		$idempotency_key = bin2hex(random_bytes(16));
+		if (!$idempotency_key) {
+			$idempotency_key = bin2hex(random_bytes(16));
+		}		
 //		$autocomplete = !$this->cart->hasRecurringProducts() && $this->config->get('payment_squareup_delay_capture');
 		$autocomplete = $this->config->get('payment_squareup_delay_capture') ? false : true;
 
@@ -578,8 +611,9 @@ class Squareup {
 		if ($this->startsWith($source_id,'ccof:')) {
 			// source_id refers to a customer card on file, e.g. for a recurring payment
 			$request_data['parameters']['customer_id'] = $customer_id;
-			$request_data['parameters']['recurring'] = true;
-			$request_data['parameters']['customer_details']['customer_initiated'] = false;
+			if ($is_recurring) {
+				$request_data['parameters']['customer_details']['customer_initiated'] = false;
+			}
 		}
 
 		$result = $this->api($request_data);

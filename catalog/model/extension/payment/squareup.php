@@ -356,6 +356,14 @@ class ModelExtensionPaymentSquareup extends Model {
 				continue;
 			}
 
+			$tx_query = $this->db->query(
+				"SELECT
+					SUM(CASE WHEN `type` = '" . (int)self::TRANSACTION_PAYMENT . "' THEN 1 ELSE 0 END) AS cycle_index,
+					SUM(CASE WHEN `type` = '" . (int)self::TRANSACTION_FAILED . "' THEN 1 ELSE 0 END) AS failed_attempts
+				 FROM `" . DB_PREFIX . "order_recurring_transaction`
+				 WHERE `order_recurring_id` = '" . (int)$recurring['order_recurring_id'] . "'"
+			);
+
 			$billing_address = $this->getBillingAddress($order_info);
 			$price = (float)($recurring['trial'] ? $recurring['trial_price'] : $recurring['recurring_price']);
 			$currency = $order_info['currency_code'];
@@ -369,7 +377,9 @@ class ModelExtensionPaymentSquareup extends Model {
 				'recurring_currency' => $currency,
 				'recurring_reference' => $recurring['reference'],
 				'email' => $order_info['email'],
-				'phone' => $order_info['telephone']
+				'phone' => $order_info['telephone'],
+				'cycle_index' => (int)$tx_query->row['cycle_index'],
+				'failed_attempts' => (int)$tx_query->row['failed_attempts']
 			);
 		}
 
@@ -529,26 +539,34 @@ class ModelExtensionPaymentSquareup extends Model {
 			$access_token = $this->config->get('payment_squareup_access_token');
 		}
 
-		// if there is a location and its currency is also available on this OpenCart server
-		// then use that one for the quick_pay page
-		$this->load->library('squareup');
-		try {
-			$location = $this->squareup->retrieveLocation($access_token, $location_id);
-		} catch (\Squareup\Exception $e) {
-			$location = null;
-		}
-		if (isset($location['location']['currency'])) {
-			$this->load->model('localisation/currency');
-			$available_currencies = $this->model_localisation_currency->getCurrencies();
-			foreach ($available_currencies as $available_currency) {
-				if ($available_currency['code'] == $location['location']['currency']) {
-					$amount = $this->currency->convert($order_amount, $currency, $location['location']['currency']);
-					$currency = $location['location']['currency'];
-					break;
+		// Key by mode + location so switching sandbox/live in one process never reuses the wrong currency
+		static $cached_location_currencies = array();
+		$cache_key = $location_id . '|' . ($this->config->get('payment_squareup_enable_sandbox') ? 'sbx' : 'live');
+
+		if (!array_key_exists($cache_key, $cached_location_currencies)) {
+			$cached_location_currencies[$cache_key] = '';
+			$this->load->library('squareup');
+			try {
+				$location = $this->squareup->retrieveLocation($access_token, $location_id);
+				if (isset($location['location']['currency'])) {
+					$cached_location_currencies[$cache_key] = $location['location']['currency'];
 				}
+			} catch (\Squareup\Exception $e) {
+				$cached_location_currencies[$cache_key] = '';
 			}
 		}
 
-		return array($amount,$currency);
+		$location_currency = $cached_location_currencies[$cache_key];
+
+		if ($location_currency && $location_currency !== $currency) {
+			$this->load->model('localisation/currency');
+			$available_currencies = $this->model_localisation_currency->getCurrencies();
+			if (isset($available_currencies[$location_currency])) {
+				$amount = $this->currency->convert($order_amount, $currency, $location_currency);
+				$currency = $location_currency;
+			}
+		}
+
+		return array($amount, $currency);
 	}
 }
