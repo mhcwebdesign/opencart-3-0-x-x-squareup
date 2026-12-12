@@ -620,6 +620,57 @@ class Squareup {
 		return $result;
 	}
 
+	public function findPaymentByReferenceId($access_token, $reference_id, $location_id, $begin_time, $total_lowest_denomination, $currency, $max_pages = 3) {
+		// see https://developer.squareup.com/reference/square/payments-api/list-payments
+		$cursor = '';
+
+		for ($page = 0; $page < $max_pages; $page++) {
+			$params = array(
+				'location_id' => $location_id,
+				'begin_time' => $begin_time,
+				'total' => (int)$total_lowest_denomination,
+				'sort_order' => 'DESC',
+				'limit' => 100
+			);
+
+			if ($cursor !== '') {
+				$params['cursor'] = $cursor;
+			}
+
+			$result = $this->api(array(
+				'method' => 'GET',
+				'endpoint' => self::ENDPOINT_PAYMENTS,
+				'auth_type' => 'Bearer',
+				'token' => $access_token,
+				'parameters' => $params
+			));
+
+			if (!empty($result['payments'])) {
+				foreach ($result['payments'] as $payment) {
+					if (
+						isset($payment['reference_id']) &&
+						(string)$payment['reference_id'] === (string)$reference_id &&
+						!empty($payment['status']) &&
+						in_array($payment['status'], array('APPROVED', 'COMPLETED'), true) &&
+						isset($payment['amount_money']['amount'], $payment['amount_money']['currency']) &&
+						(int)$payment['amount_money']['amount'] === (int)$total_lowest_denomination &&
+						$payment['amount_money']['currency'] === $currency
+					) {
+						return $payment;
+					}
+				}
+			}
+
+			if (empty($result['cursor'])) {
+				break;
+			}
+
+			$cursor = $result['cursor'];
+		}
+
+		return null;
+	}
+
 	public function retrieveMerchant($access_token) {
 		// see https://developer.squareup.com/reference/square/merchants-api/retrieve-merchant
 		$request_data = array(
@@ -633,11 +684,9 @@ class Squareup {
 	}
 
 	public function lowestDenomination($value, $currency) {
-		$power = $this->currency->getDecimalPlace($currency);
+		$power = (int)$this->currency->getDecimalPlace($currency);
 
-		$value = (float)$value;
-
-		return (int)($value * pow(10, $power));
+		return (int)round((float)$value * pow(10, $power));
 	}
 
 	public function standardDenomination($value, $currency) {

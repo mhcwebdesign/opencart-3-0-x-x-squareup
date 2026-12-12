@@ -19,6 +19,13 @@ class ControllerExtensionPaymentSquareup extends Controller {
 
 		$previous_setting = $this->model_setting_setting->getSetting('payment_squareup');
 
+		// make sure the DB table now has a unique key for payment_id
+		if ($this->request->server['REQUEST_METHOD'] != 'POST' && empty($previous_setting['payment_squareup_schema_v2'])) {
+			$this->model_extension_payment_squareup->ensurePaymentIdUniqueKey();
+			$previous_setting['payment_squareup_schema_v2'] = 1;
+			$this->model_setting_setting->editSetting('payment_squareup', $previous_setting);
+		}
+
 		try {
 			if ($this->config->get('payment_squareup_access_token')) {
 				if (!$this->squareup->verifyToken($this->config->get('payment_squareup_access_token'))) {

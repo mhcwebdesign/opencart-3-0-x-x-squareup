@@ -128,8 +128,23 @@ class ModelExtensionPaymentSquareup extends Model {
 			$sql .= "`country`='".$this->db->escape($country)."', ";
 		}
 		$sql .= "`ip`='".$this->db->escape($ip)."', ";
-		$sql .= "`user_agent`='".$this->db->escape($user_agent)."';";
-		$this->db->query($sql);
+		$sql .= "`user_agent`='".$this->db->escape($user_agent)."' ";
+		$sql .= "ON DUPLICATE KEY UPDATE ";
+		$sql .= "`updated_at` = VALUES(`updated_at`), ";
+		$sql .= "`status` = VALUES(`status`), ";
+		$sql .= "`customer_id` = IF(VALUES(`customer_id`) <> '', VALUES(`customer_id`), `customer_id`);";		$this->db->query($sql);
+	}
+
+	public function getLatestPaymentByOrderId($order_id) {
+		$query = $this->db->query(
+			"SELECT * FROM `" . DB_PREFIX . "squareup_payment`
+			 WHERE `opencart_order_id` = '" . (int)$order_id . "'
+			   AND `status` IN ('APPROVED', 'COMPLETED')
+			 ORDER BY `squareup_payment_id` DESC
+			 LIMIT 1"
+		);
+
+		return $query->num_rows ? $query->row : null;
 	}
 
 	public function updatePaymentCustomerId($payment_id, $customer_id) {

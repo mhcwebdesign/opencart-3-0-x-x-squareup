@@ -223,12 +223,11 @@ class ControllerExtensionPaymentSquareup extends Controller {
 		$this->response->redirect($this->url->link('checkout/success', '', true));
 	}
 
-
 	public function processPayment() {
 		$this->load->language('extension/payment/squareup');
 
 		$this->load->model('extension/payment/squareup');
-        $this->load->model('checkout/order');
+		$this->load->model('checkout/order');
 		$this->load->model('localisation/country');
 
 		$this->load->library('squareup');
@@ -237,8 +236,6 @@ class ControllerExtensionPaymentSquareup extends Controller {
 
 		if (empty($this->request->post['source_id'])) {
 			$this->session->data['error'] = $this->language->get('error_missing_source_id');
-//		} else if (empty($this->request->post['verification_token'])) {
-//			$this->session->data['error'] = $this->language->get('error_missing_verification_token');
 		} else if (empty($this->session->data['squareup_intent'])) {
 			$this->session->data['error'] = $this->language->get('error_missing_intent');
 		} else if (!isset($this->session->data['squareup_amount'])) {
@@ -264,112 +261,190 @@ class ControllerExtensionPaymentSquareup extends Controller {
 		$intent = $this->session->data['squareup_intent'];
 		$amount = $this->session->data['squareup_amount'];
 		$currency = $this->session->data['squareup_currency'];
-		$order_id = $this->session->data['order_id'];
+		$order_id = (int)$this->session->data['order_id'];
 
-		unset($this->session->data['squareup_amount']);
-		unset($this->session->data['squareup_currency']);
-		unset($this->session->data['squareup_intent']);
+		$is_sandbox = (bool)$this->config->get('payment_squareup_enable_sandbox');
+		$env = $is_sandbox ? 'sbx' : 'live';
+		$lock_name = sprintf('oc3_sq_%s_%d', $env, $order_id);
 
-		$order_info = $this->model_checkout_order->getOrder($order_id);
-
-		$email = $order_info['email'];
-		$phone = $this->squareup->phoneFormat($order_info['telephone'], $order_info['payment_iso_code_2']);
-		$statement_description_identifier = $this->language->get('text_order_id').'='.$order_info['order_id'];
-		$reference_id = (string)$order_info['order_id'];
-
-		if ($this->config->get('payment_squareup_enable_sandbox')) {
-			$access_token = $this->config->get('payment_squareup_sandbox_token');
-		} else {
-			$access_token = $this->config->get('payment_squareup_access_token');
+		$lock_row = $this->db->query("SELECT GET_LOCK('" . $this->db->escape($lock_name) . "', 0) AS locked")->row;
+		if (empty($lock_row['locked'])) {
+			$json['error'] = 'Payment is already being processed.';
+			$this->response->addHeader('Content-Type: application/json');
+			$this->response->setOutput(json_encode($json));
+			return;
 		}
 
-		$payment = null;
+		try {
+			$order_info = $this->model_checkout_order->getOrder($order_id);
 
-		if ($intent=='CHARGE' || $intent=='CHARGE_AND_STORE') {
-			// call the createPayment API with given source_id to process the payment
-			try {
-				$billing_address = $this->model_extension_payment_squareup->getBillingAddress($order_info);
-				$payment = $this->squareup->createPayment($access_token, $amount, $currency, $billing_address, $email, $phone, $source_id, $reference_id, $statement_description_identifier, '', $verification_token);
-			} catch (\Squareup\Exception $e) {
-				if ($e->isCurlError()) {
-					$error = $this->language->get('text_token_issue_customer_error');
-				} else if ($e->isAccessTokenRevoked()) {
-					// Send reminder e-mail to store admin to refresh the token
-					$this->model_extension_payment_squareup->tokenRevokedEmail();
+			$email = $order_info['email'];
+			$phone = $this->squareup->phoneFormat($order_info['telephone'], $order_info['payment_iso_code_2']);
+			$statement_description_identifier = $this->language->get('text_order_id') . '=' . $order_info['order_id'];
+			$reference_id = $env . '_' . (int)$order_info['order_id'];
 
-					$error = $this->language->get('text_token_issue_customer_error');
-				} else if ($e->isAccessTokenExpired()) {
-					// Send reminder e-mail to store admin to refresh the token
-					$this->model_extension_payment_squareup->tokenExpiredEmail();
+			if ($is_sandbox) {
+				$access_token = $this->config->get('payment_squareup_sandbox_token');
+				$location_id = $this->config->get('payment_squareup_sandbox_location_id');
+			} else {
+				$access_token = $this->config->get('payment_squareup_access_token');
+				$location_id = $this->config->get('payment_squareup_location_id');
+			}
 
-					$error = $this->language->get('text_token_issue_customer_error');
+			$payment = null;
+			$status = '';
+			$already_recorded = false;
+
+			if ($intent == 'CHARGE' || $intent == 'CHARGE_AND_STORE') {
+				$expected_amount = $this->squareup->lowestDenomination($amount, $currency);
+				$existing_local = $this->model_extension_payment_squareup->getLatestPaymentByOrderId($order_id);
+
+				if (
+					$existing_local &&
+					(int)$existing_local['amount'] === (int)$expected_amount &&
+					$existing_local['currency'] === $currency
+				) {
+					$already_recorded = true;
+					$status = $existing_local['status'];
+					$payment = array(
+						'payment' => array(
+							'id' => $existing_local['payment_id'],
+							'status' => $existing_local['status'],
+							'card_details' => array(
+								'card' => array(
+									'fingerprint' => $existing_local['card_fingerprint']
+								)
+							)
+						)
+					);
 				} else {
-					$error = $e->getMessage();
+					try {
+						$begin_time = gmdate('Y-m-d\TH:i:s\Z', time() - 86400);
+						$existing_remote = $this->squareup->findPaymentByReferenceId(
+							$access_token,
+							$reference_id,
+							$location_id,
+							$begin_time,
+							$expected_amount,
+							$currency
+						);
+						if ($existing_remote) {
+							$payment = array('payment' => $existing_remote);
+						}
+					} catch (\Squareup\Exception $e) {
+						// Fail open: proceed to createPayment() if ListPayments fails
+					}
+
+					if (!$payment) {
+						try {
+							$billing_address = $this->model_extension_payment_squareup->getBillingAddress($order_info);
+							$payment = $this->squareup->createPayment(
+								$access_token,
+								$amount,
+								$currency,
+								$billing_address,
+								$email,
+								$phone,
+								$source_id,
+								$reference_id,
+								$statement_description_identifier,
+								'',
+								$verification_token
+							);
+						} catch (\Squareup\Exception $e) {
+							if ($e->isCurlError()) {
+								$error = $this->language->get('text_token_issue_customer_error');
+							} else if ($e->isAccessTokenRevoked()) {
+								$this->model_extension_payment_squareup->tokenRevokedEmail();
+								$error = $this->language->get('text_token_issue_customer_error');
+							} else if ($e->isAccessTokenExpired()) {
+								$this->model_extension_payment_squareup->tokenExpiredEmail();
+								$error = $this->language->get('text_token_issue_customer_error');
+							} else {
+								$error = $e->getMessage();
+							}
+							$this->session->data['error'] = $error;
+						}
+					}
 				}
-				$this->session->data['error'] = $error;
+
+				if (!empty($this->session->data['error'])) {
+					unset($this->session->data['squareup_amount']);
+					unset($this->session->data['squareup_currency']);
+					unset($this->session->data['squareup_intent']);
+					$json['redirect'] = $this->url->link('checkout/checkout', '', true);
+					$this->response->addHeader('Content-Type: application/json');
+					$this->response->setOutput(json_encode($json));
+					return;
+				}
+
+				if (!isset($payment['payment'])) {
+					unset($this->session->data['squareup_amount']);
+					unset($this->session->data['squareup_currency']);
+					unset($this->session->data['squareup_intent']);
+					$this->session->data['error'] = $this->language->get('error_payment');
+					$json['redirect'] = $this->url->link('checkout/checkout', '', true);
+					$this->response->addHeader('Content-Type: application/json');
+					$this->response->setOutput(json_encode($json));
+					return;
+				}
+
+				$status = $payment['payment']['status'];
+
+				if ($status != 'APPROVED' && $status != 'COMPLETED' && $status != 'PENDING') {
+					unset($this->session->data['squareup_amount']);
+					unset($this->session->data['squareup_currency']);
+					unset($this->session->data['squareup_intent']);
+					$this->session->data['error'] = str_replace('%s', $status, $this->language->get('error_payment_status'));
+					$json['redirect'] = $this->url->link('checkout/checkout', '', true);
+					$this->response->addHeader('Content-Type: application/json');
+					$this->response->setOutput(json_encode($json));
+					return;
+				}
+
+				if (!$already_recorded) {
+					$user_agent = $order_info['user_agent'];
+					$ip = $order_info['ip'];
+					$this->model_extension_payment_squareup->addPayment(
+						$payment,
+						$this->config->get('payment_squareup_merchant_id'),
+						$order_id,
+						$user_agent,
+						$ip
+					);
+				}
+
+				$source_id = $payment['payment']['id'];
+				$verification_token = '';
 			}
 
-			if (!empty($this->session->data['error'])) {
-				$json['redirect'] = $this->url->link('checkout/checkout', '', true);
-				$this->response->addHeader('Content-Type: application/json');
-				$this->response->setOutput(json_encode($json));
-				return;
+			if ($status == 'PENDING') {
+				$order_status_id = $this->config->get('config_order_status_id');
+			} elseif ($this->config->get('payment_squareup_delay_capture')) {
+				$order_status_id = $this->config->get('payment_squareup_status_authorized');
+			} else {
+				$order_status_id = $this->config->get('payment_squareup_status_captured');
+			}
+			$this->model_checkout_order->addOrderHistory($order_id, $order_status_id);
+
+			unset($this->session->data['squareup_amount']);
+			unset($this->session->data['squareup_currency']);
+			unset($this->session->data['squareup_intent']);
+
+			if ($intent == 'STORE' || $intent == 'CHARGE_AND_STORE') {
+				$order_info = $this->model_checkout_order->getOrder($order_id);
+				$error = $this->initRecurringPayments($access_token, $source_id, $verification_token, $order_info, $payment);
+				if ($error) {
+					$this->log->write('Squareup initRecurringPayments failed for order ' . $order_id . ': ' . $error);
+				}
 			}
 
-			if (!isset($payment['payment'])) {
-				// this error should never happen, if it does, check the error log
-				$this->session->data['error'] = $this->language->get('error_payment');
-				$json['redirect'] = $this->url->link('checkout/checkout', '', true);
-				$this->response->addHeader('Content-Type: application/json');
-				$this->response->setOutput(json_encode($json));
-				return;
-			}
-
-			$status = $payment['payment']['status'];
-
-			if ($status != 'APPROVED' && $status != 'COMPLETED' && $status != 'PENDING') {
-				$this->session->data['error'] = str_replace('%s', $status,$this->language->get('error_payment_status'));
-				$json['redirect'] = $this->url->link('checkout/checkout', '', true);
-				$this->response->addHeader('Content-Type: application/json');
-				$this->response->setOutput(json_encode($json));
-				return;
-			}
-
-			// add squareup payment details to database
-			$user_agent = $order_info['user_agent'];
-			$ip = $order_info['ip'];
-			$this->model_extension_payment_squareup->addPayment($payment, $this->config->get('payment_squareup_merchant_id'), $this->session->data['order_id'], $user_agent, $ip);
-
-			// get updated source_id
-			$source_id = $payment['payment']['id'];
+			$json['redirect'] = $this->url->link('checkout/success', '', true);
+			$this->response->addHeader('Content-Type: application/json');
+			$this->response->setOutput(json_encode($json));
+		} finally {
+			$this->db->query("SELECT RELEASE_LOCK('" . $this->db->escape($lock_name) . "')");
 		}
-
-		// update OpenCart order history
-		if (isset($status) && $status=='PENDING') {
-			$order_status_id = $this->config->get('config_order_status_id');
-		} elseif ($this->config->get('payment_squareup_delay_capture')) {
-			$order_status_id = $this->config->get('payment_squareup_status_authorized');
-		} else {
-			$order_status_id = $this->config->get('payment_squareup_status_captured');
-		}
-		$this->model_checkout_order->addOrderHistory($this->session->data['order_id'], $order_status_id);
-
-		if ($intent=='STORE' || $intent=='CHARGE_AND_STORE') {
-			// initialise possible future recurring payments
-			$order_info = $this->model_checkout_order->getOrder($this->session->data['order_id']);
-			$error = $this->initRecurringPayments($access_token, $source_id, $verification_token, $order_info, $payment);
-			if ($error) {
-				$this->session->data['error'] = $error;
-				$json['redirect'] = $this->url->link('checkout/checkout', '', true);
-				$this->response->addHeader('Content-Type: application/json');
-				$this->response->setOutput(json_encode($json));
-				return;
-			}
-		}
-
-		$json['redirect'] = $this->url->link('checkout/success', '', true);
-		$this->response->addHeader('Content-Type: application/json');
-		$this->response->setOutput(json_encode($json));
 	}
 
 	protected function initRecurringPayments($access_token, $source_id, $verification_token, $order_info, $payment=null) {
