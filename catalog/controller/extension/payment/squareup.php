@@ -459,7 +459,7 @@ class ControllerExtensionPaymentSquareup extends Controller {
 		}
 		if ($phone=='') {
 			if ($error) {
-				$error += "<br>\n";
+				$error .= "<br>\n";
 			}
 			$error .= $this->language->get('error_missing_phone');
 		}
@@ -489,7 +489,11 @@ class ControllerExtensionPaymentSquareup extends Controller {
 				$cards = $this->squareup->listCards($access_token, $customer['customer']['id']);
 				if (!empty($cards['cards'])) {
 					foreach ($cards['cards'] as $card) {
-						if ($card['fingerprint'] == $card_fingerprint) {
+						if (!empty($card['enabled']) &&
+							isset($card['customer_id']) &&
+							$card['customer_id'] === $customer_id &&
+							$card['fingerprint'] == $card_fingerprint
+						) {
 							$payment_card = array('card' => $card);
 							break;
 						}
@@ -509,7 +513,11 @@ class ControllerExtensionPaymentSquareup extends Controller {
 							if ($card['id'] == $new_card_id) {
 								continue;
 							}
-							if ($card['fingerprint'] == $new_card_fingerprint) {
+							if (!empty($card['enabled']) &&
+								isset($card['customer_id']) &&
+								$card['customer_id'] === $customer_id &&
+								$card['fingerprint'] == $new_card_fingerprint
+							) {
 								$this->squareup->disableCard($access_token,$new_card['card']['id']);
 								$new_card = array('card'=>$card);
 								break;

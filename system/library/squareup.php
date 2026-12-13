@@ -71,7 +71,19 @@ class Squareup {
 
 		// handle method and parameters
 		if (isset($request_data['parameters']) && is_array($request_data['parameters']) && count($request_data['parameters'])) {
-			$params = $this->encodeParameters($request_data['parameters'], $content_type);
+			if (strtoupper($request_data['method']) === 'GET') {
+				$query_params = array();
+				foreach ($request_data['parameters'] as $key => $value) {
+					if (is_bool($value)) {
+						$query_params[$key] = $value ? 'true' : 'false';
+					} else {
+						$query_params[$key] = $value;
+					}
+				}
+				$params = http_build_query($query_params);
+			} else {
+				$params = $this->encodeParameters($request_data['parameters'], $content_type);
+			}
 		} else {
 			$params = null;
 		}
@@ -416,7 +428,8 @@ class Squareup {
 			'token' => $access_token,
 			'parameters' => array(
 				'customer_id' => $customer_id,
-				'include_disabled' => false
+				'include_disabled' => false,
+				'sort_order' => 'DESC'
 			)
 		);
 
@@ -428,13 +441,17 @@ class Squareup {
 		// see https://developer.squareup.com/reference/square/cards-api/create-card
 		$idempotency_key = bin2hex(random_bytes(16));
 
+		$card = array(
+			'customer_id' => $customer_id
+		);
+		if (!empty($billing_address) && is_array($billing_address)) {
+			$card['billing_address'] = $billing_address;
+		}
+
 		$parameters = array(
 			'idempotency_key' => $idempotency_key,
 			'source_id'       => $source_id,
-			'card'            => array(
-				'customer_id'     => $customer_id,
-				'billing_address' => ($billing_address) ? $billing_address : array(),
-			)
+			'card'            => $card
 		);
 
 		// Only inject the verification_token parameter if it is present and not empty

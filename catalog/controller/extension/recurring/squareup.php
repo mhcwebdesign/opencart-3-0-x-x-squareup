@@ -147,7 +147,9 @@ class ControllerExtensionRecurringSquareup extends Controller {
 					$email = $recurring['email'];
 					$phone = $this->squareup->phoneFormat($order_info['telephone'], $order_info['payment_iso_code_2']);
 					$statement_description_identifier = $this->language->get('text_order_id') . '=' . $order_info['order_id'];
-					$reference_id = (string)$order_info['order_id'];
+					$is_sandbox = (bool)$this->config->get('payment_squareup_enable_sandbox');
+					$env = $is_sandbox ? 'sbx' : 'live';
+					$reference_id = $env . '_' . (int)$order_info['order_id'];
 					$source_id = $card_id;
 
 					$env = $is_sandbox ? 'sbx' : 'live';
