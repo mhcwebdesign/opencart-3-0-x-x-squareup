@@ -146,19 +146,12 @@ class Squareup {
 			$curl_options[CURLOPT_HTTPHEADER] = $added_headers;
 		}
 
-		$logged_headers = array_map(function ($header) {
-			if (stripos(ltrim($header), 'Authorization:') === 0) {
-				return 'Authorization: [REDACTED]';
-			}
-			return $header;
-		}, $curl_options[CURLOPT_HTTPHEADER]);
-
 		$this->debug("");
 		$this->debug("");
 		$this->debug("SQUAREUP DEBUG START...");
 		$this->debug("SQUAREUP METHOD: " . $request_data['method']);
 		$this->debug("SQUAREUP ENDPOINT: " . $curl_options[CURLOPT_URL]);
-		$this->debug("SQUAREUP HEADERS: " . print_r($logged_headers, true));
+		$this->debug("SQUAREUP HEADERS: " . $this->redacted_authorization($curl_options));
 		$this->debug("SQUAREUP PARAMS: " . $this->redacted_secrets($params));
 
 		// Fire off the request
@@ -185,6 +178,19 @@ class Squareup {
 
 			throw new \Squareup\Exception($this->registry, "CURL error. Info: " . print_r($info, true), true);
 		}
+	}
+
+	protected function redacted_authorization($curl_options) {
+		$logged_headers = array_map(
+			function ($header) {
+				if (stripos(ltrim($header), 'Authorization:') === 0) {
+					return 'Authorization: [REDACTED]';
+				}
+				return $header;
+			}, 
+			$curl_options[CURLOPT_HTTPHEADER]
+		);
+		return print_r($logged_headers, true);
 	}
 
 	protected function redacted_secrets($text) {
