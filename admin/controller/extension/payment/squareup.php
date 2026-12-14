@@ -120,11 +120,14 @@ class ControllerExtensionPaymentSquareup extends Controller {
 		$data['payment_squareup_client_secret']             = $this->getSettingValue('payment_squareup_client_secret');
 		$data['payment_squareup_enable_sandbox']            = $this->getSettingValue('payment_squareup_enable_sandbox');
 		$data['payment_squareup_debug']                     = $this->getSettingValue('payment_squareup_debug');
+		$data['payment_squareup_webhook_url']               = $this->getSettingValue('payment_squareup_webhook_url', HTTPS_CATALOG.'index.php?route=extension/payment/squareup/webhook');
+		$data['payment_squareup_webhook_signature_key']     = $this->getSettingValue('payment_squareup_webhook_signature_key');
 		$data['payment_squareup_sort_order']                = $this->getSettingValue('payment_squareup_sort_order');
 		$data['payment_squareup_total']                     = $this->getSettingValue('payment_squareup_total');
 		$data['payment_squareup_geo_zone_id']               = $this->getSettingValue('payment_squareup_geo_zone_id');
 		$data['payment_squareup_sandbox_client_id']         = $this->getSettingValue('payment_squareup_sandbox_client_id');
 		$data['payment_squareup_sandbox_token']             = $this->getSettingValue('payment_squareup_sandbox_token');
+		$data['payment_squareup_sandbox_webhook_signature_key'] = $this->getSettingValue('payment_squareup_sandbox_webhook_signature_key');
 		$data['payment_squareup_locations']                 = $this->getSettingValue('payment_squareup_locations', $previous_config->get('payment_squareup_locations'));
 		$data['payment_squareup_location_id']               = $this->getSettingValue('payment_squareup_location_id');
 		$data['payment_squareup_sandbox_locations']         = $this->getSettingValue('payment_squareup_sandbox_locations', $previous_config->get('payment_squareup_sandbox_locations'));
@@ -1364,6 +1367,9 @@ class ControllerExtensionPaymentSquareup extends Controller {
 	}
 
 	protected function getSettingValue($key, $default = null, $checkbox = false) {
+		if ($key=='payment_squareup_webhook_url') {
+			$this->log->write("ControllerExtensionPaymentSquareup::getSettingValue: entered, key='$key' default='$default'");
+		}
 		if ($checkbox) {
 			if ($this->request->server['REQUEST_METHOD'] == 'POST' && !isset($this->request->post[$key])) {
 				return $default;
@@ -1372,6 +1378,12 @@ class ControllerExtensionPaymentSquareup extends Controller {
 			}
 		}
 
+		if ($key=='payment_squareup_webhook_url') {
+			$this->log->write("ControllerExtensionPaymentSquareup::getSettingValue: entered, isset(\this->request->post[$key])='".isset($this->request->post[$key])."'");
+			$this->log->write("ControllerExtensionPaymentSquareup::getSettingValue: entered, \$this->config->has($key)='".$this->config->has($key)."'");
+			$this->log->write("ControllerExtensionPaymentSquareup::getSettingValue: entered, \$default='$default'");
+		}
+		
 		if (isset($this->request->post[$key])) {
 			return $this->request->post[$key]; 
 		} else if ($this->config->has($key)) {

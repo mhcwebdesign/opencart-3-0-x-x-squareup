@@ -706,6 +706,16 @@ class Squareup {
 		return isset($api_result['merchant']) ? $api_result : null;
 	}
 
+	public function verifyWebhookSignature($raw_body, $signature_header, $signature_key, $notification_url) {
+		if (empty($raw_body) || empty($signature_header) || empty($signature_key) || empty($notification_url)) {
+			return false;
+		}
+
+		$expected_signature = base64_encode(hash_hmac('sha256', $notification_url . $raw_body, $signature_key, true));
+
+		return hash_equals($expected_signature, trim($signature_header));
+	}
+
 	public function lowestDenomination($value, $currency) {
 		$power = (int)$this->currency->getDecimalPlace($currency);
 

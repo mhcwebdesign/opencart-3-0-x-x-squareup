@@ -649,4 +649,134 @@ class ControllerExtensionPaymentSquareup extends Controller {
 
 		return null;
 	}
+
+	public function webhook() {
+		$raw_body = file_get_contents('php://input');
+		$signature_header = isset($this->request->server['HTTP_X_SQUARE_HMACSHA256_SIGNATURE'])
+			? $this->request->server['HTTP_X_SQUARE_HMACSHA256_SIGNATURE']
+			: '';
+
+		$is_sandbox = (bool)$this->config->get('payment_squareup_enable_sandbox');
+		$signature_key = $is_sandbox
+			? (string)$this->config->get('payment_squareup_sandbox_webhook_signature_key')
+			: (string)$this->config->get('payment_squareup_webhook_signature_key');
+
+		$notification_url = HTTPS_SERVER . 'index.php?route=extension/payment/squareup/webhook';
+
+		$this->load->library('squareup');
+
+		if (!$this->squareup->verifyWebhookSignature($raw_body, $signature_header, $signature_key, $notification_url)) {
+			$this->squareup->debug('SQUAREUP WEBHOOK: Invalid HMAC signature.');
+			$this->response->addHeader('HTTP/1.1 401 Unauthorized');
+			$this->response->setOutput('Invalid signature');
+			return;
+		}
+
+		$payload = json_decode($raw_body, true);
+		if (!is_array($payload) || empty($payload['type'])) {
+			$this->response->addHeader('HTTP/1.1 400 Bad Request');
+			$this->response->setOutput('Invalid payload');
+			return;
+		}
+
+		if ($payload['type'] !== 'payment.updated') {
+			$this->response->addHeader('HTTP/1.1 200 OK');
+			$this->response->setOutput('Ignored event type');
+			return;
+		}
+
+		$payment = isset($payload['data']['object']['payment']) ? $payload['data']['object']['payment'] : array();
+		if (empty($payment['id']) || empty($payment['status'])) {
+			$this->response->addHeader('HTTP/1.1 200 OK');
+			$this->response->setOutput('Missing payment object');
+			return;
+		}
+
+		$payment_id     = (string)$payment['id'];
+		$payment_status = strtoupper((string)$payment['status']);
+		$reference_id   = isset($payment['reference_id']) ? (string)$payment['reference_id'] : '';
+
+		// Only process payments matching the active environment prefix (sbx_<id> or live_<id>)
+		$expected_prefix = ($is_sandbox ? 'sbx_' : 'live_');
+		if (strpos($reference_id, $expected_prefix) !== 0) {
+			$this->squareup->debug('SQUAREUP WEBHOOK: Skipping reference_id "' . $reference_id . '" (expected prefix ' . $expected_prefix . ').');
+			$this->response->addHeader('HTTP/1.1 200 OK');
+			$this->response->setOutput('Environment mismatch ignored');
+			return;
+		}
+
+		$order_id = (int)substr($reference_id, strlen($expected_prefix));
+		if ($order_id <= 0) {
+			$this->response->addHeader('HTTP/1.1 200 OK');
+			$this->response->setOutput('Invalid order ID');
+			return;
+		}
+
+		// Map Square payment.status to OpenCart order status setting
+		$status_map = array(
+			'APPROVED'  => (int)$this->config->get('payment_squareup_status_authorized'),
+			'COMPLETED' => (int)$this->config->get('payment_squareup_status_captured'),
+			'CANCELED'  => (int)$this->config->get('payment_squareup_status_voided'),
+			'FAILED'    => (int)$this->config->get('payment_squareup_status_failed'),
+		);
+
+		if (!isset($status_map[$payment_status]) || $status_map[$payment_status] <= 0) {
+			$this->response->addHeader('HTTP/1.1 200 OK');
+			$this->response->setOutput('Unhandled status: ' . $payment_status);
+			return;
+		}
+
+		$target_order_status_id = $status_map[$payment_status];
+
+		$this->load->model('checkout/order');
+		$this->load->model('extension/payment/squareup');
+
+		// Acquire the same per-order lock used by checkout() so simultaneous calls serialize cleanly
+		$lock_name = $this->db->escape('squareup_order_' . $order_id);
+		$this->db->query("SELECT GET_LOCK('" . $lock_name . "', 10) AS locked");
+
+		try {
+			$order_info = $this->model_checkout_order->getOrder($order_id);
+			if (!$order_info) {
+				$this->squareup->debug('SQUAREUP WEBHOOK: Order #' . $order_id . ' not found.');
+				$this->response->addHeader('HTTP/1.1 200 OK');
+				$this->response->setOutput('Order not found');
+				return;
+			}
+
+			// Check if this payment is already recorded in oc_squareup_payment
+			$existing_query = $this->db->query("SELECT * FROM `" . DB_PREFIX . "squareup_payment` WHERE `payment_id` = '" . $this->db->escape($payment_id) . "' LIMIT 1");
+
+			if ($existing_query->num_rows) {
+				$existing = $existing_query->row;
+
+				// Already at this Square payment status — nothing to do
+				if (strtoupper($existing['status']) === $payment_status) {
+					$this->response->addHeader('HTTP/1.1 200 OK');
+					$this->response->setOutput('Already processed');
+					return;
+				}
+
+				// Update transaction_status in oc_squareup_payment
+				$this->db->query("UPDATE `" . DB_PREFIX . "squareup_payment` SET `status` = '" . $this->db->escape($payment_status) . "' WHERE `squareup_payment_id` = '" . (int)$existing['squareup_payment_id'] . "'");
+			} else {
+				// Closed-tab / dropped-connection recovery: insert missing oc_squareup_payment row
+				$this->model_extension_payment_squareup->addPayment(array('payment' => $payment), $order_id);
+			}
+
+			// Only call addOrderHistory if the OpenCart order status actually needs to change
+			if ((int)$order_info['order_status_id'] !== $target_order_status_id) {
+				$comment = sprintf('Square webhook (%s): Payment %s is %s.', $payload['type'], $payment_id, $payment_status);
+				$notify = in_array($payment_status, array('APPROVED', 'COMPLETED'), true);
+				$this->model_checkout_order->addOrderHistory($order_id, $target_order_status_id, $comment, $notify);
+			}
+
+			$this->squareup->debug('SQUAREUP WEBHOOK: Reconciled Order #' . $order_id . ' -> payment ' . $payment_id . ' (' . $payment_status . ').');
+		} finally {
+			$this->db->query("SELECT RELEASE_LOCK('" . $lock_name . "')");
+		}
+
+		$this->response->addHeader('HTTP/1.1 200 OK');
+		$this->response->setOutput('OK');
+	}
 }
