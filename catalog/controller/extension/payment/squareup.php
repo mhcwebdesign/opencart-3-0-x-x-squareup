@@ -59,6 +59,9 @@ class ControllerExtensionPaymentSquareup extends Controller {
 		$data['is_sandbox'] = $this->config->get('payment_squareup_enable_sandbox');
 		$data['currency'] = $currency;
 		$data['amount'] = $this->currency->format($amount, $currency, 1, false);
+		$data['store_name'] = html_entity_decode($this->config->get('config_name'), ENT_QUOTES, 'UTF-8');
+		$data['enable_google_pay'] = (bool)$this->config->get('payment_squareup_enable_google_pay');
+		$data['enable_apple_pay'] = (bool)$this->config->get('payment_squareup_enable_apple_pay');
 
 		if ($this->cart->hasRecurringProducts()) {
 			if ($amount > 0) {

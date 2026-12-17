@@ -19,3 +19,15 @@
     height: 50px; /* Square manages the iframe size */
     width: 300px;
 }
+#apple-pay-button {
+  display: inline-block;
+  width: 100%;
+  min-height: 40px;
+}
+apple-pay-button {
+  --apple-pay-button-width: 100%;
+  --apple-pay-button-height: 40px;
+  --apple-pay-button-border-radius: 4px;
+  --apple-pay-button-padding: 0px 0px;
+  --apple-pay-button-box-sizing: border-box;
+}
