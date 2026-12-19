@@ -391,8 +391,8 @@ class Squareup {
 					'accepted_payment_methods' => array(
 						'apple_pay' => (bool)$this->config->get('payment_squareup_enable_apple_pay'),
 						'google_pay' => (bool)$this->config->get('payment_squareup_enable_google_pay'),
-						'cash_app_pay' => false,
-						'afterpay_clearpay' => false
+						'cash_app_pay' => (bool)$this->config->get('payment_squareup_enable_cash_app_pay'),
+						'afterpay_clearpay' => (bool)$this->config->get('payment_squareup_enable_afterpay')
 					)
 				),
 				'pre_populated_data' => array(

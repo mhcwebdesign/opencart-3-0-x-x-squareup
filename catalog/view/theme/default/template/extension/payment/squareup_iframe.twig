@@ -1,23 +1,44 @@
+<script>
+if (!document.querySelector('link[href*="squareup.css"]')) {
+    var link = document.createElement('link');
+    link.rel = 'stylesheet';
+    link.type = 'text/css';
+    link.href = '{{ style_href }}';
+    document.head.appendChild(link);
+}
+</script>
+
 {% if sandbox_message %}
 <div class="alert alert-warning">
   <span class="fa fa-exclamation-circle"></span>&nbsp;{{ sandbox_message }}
 </div>
 {% endif %}
 
-<!-- Digital Wallet Buttons -->
-{% if intent != 'STORE' %}
-  {% if enable_google_pay %}
-  <div id="google-pay-button" style="margin-bottom: 10px;"></div>
+<div class="squareup-checkout-layout">
+  <!-- Digital Wallet Buttons -->
+  {% if intent != 'STORE' and (enable_google_pay or enable_apple_pay or enable_afterpay or enable_cash_app_pay) %}
+  <div class="squareup-wallet-column">
+    {% if enable_google_pay %}
+    <div id="google-pay-button" class="squareup-wallet-btn"></div>
+    {% endif %}
+    {% if enable_apple_pay %}
+    <div id="apple-pay-button" class="squareup-wallet-btn"></div>
+    {% endif %}
+    {% if enable_afterpay %}
+    <div id="afterpay-button" class="squareup-wallet-btn"></div>
+    {% endif %}
+    {% if enable_cash_app_pay and currency|upper == 'USD' %}
+    <div id="cash-app-pay-button" class="squareup-wallet-btn"></div>
+    {% endif %}
+  </div>
   {% endif %}
-  {% if enable_apple_pay %}
-  <div id="apple-pay-button" style="margin-bottom: 10px;"></div>
-  {% endif %}
-{% endif %}
 
-<!-- container for the Square card form which will be in an iframe -->
-<div id="card-container"></div>
-
-<button id="card-button" type="button" class="btn btn-primary">{{ text_payment }}</button>
+  <!-- Square Card Form & Submit Button -->
+  <div class="squareup-card-column">
+    <div id="card-container"></div>
+    <button id="card-button" type="button" class="btn btn-primary">{{ text_payment }}</button>
+  </div>
+</div>
 
 {% if is_sandbox %}
 <script type="text/javascript" src="https://sandbox.web.squarecdn.com/v1/square.js"></script>
@@ -27,74 +48,86 @@
 
 <script type="text/javascript">
 (function() {
-    // Shared handler for Card, Google Pay, and Apple Pay tokens
-    async function processSquareToken(payments, sourceToken, triggerBtn = null) {
-        const verificationDetails = {
-            locationId: '{{ location_id }}',
-            {% if intent != 'STORE' %}
-            amount: '{{ amount }}', 
+    // Shared handler for Card, Google Pay, Apple Pay, Afterpay and Cash App Pay tokens
+    async function processSquareToken(payments, sourceToken, triggerBtn = null, runVerifyBuyer = true) {
+        let verificationToken = '';
+
+        if (runVerifyBuyer) {
+            const verificationDetails = {
+                locationId: '{{ location_id }}',
+                {% if intent != 'STORE' %}
+                amount: '{{ amount }}', 
+                {% endif %}
+                currencyCode: '{{ currency }}',
+                intent: '{{ intent }}',
+                customerInitiated: true,
+                sellerKeyedIn: false,
+                billingContact: {
+                    addressLines: ['{{ address_line_1 }}'{% if address_line_2 %},'{{ address_line_2 }}'{% endif %}],
+                    familyName: '{{ family_name }}',
+                    givenName: '{{ given_name }}',
+                    email: '{{ email }}',
+                    phone: '{{ phone }}',
+                    city: '{{ city }}',
+                    postalCode: '{{ postal_code }}',
+                    countryCode: '{{ country_code|upper }}'
+                }
+            };
+
+            {% if country_code|upper != "GB" and state %}
+            verificationDetails.billingContact.state = '{{ state }}';
             {% endif %}
-            currencyCode: '{{ currency }}',
-            intent: '{{ intent }}',
-            customerInitiated: true,
-            sellerKeyedIn: false,
-            billingContact: {
-                addressLines: ['{{ address_line_1 }}'{% if address_line_2 %},'{{ address_line_2 }}'{% endif %}],
-                familyName: '{{ family_name }}',
-                givenName: '{{ given_name }}',
-                email: '{{ email }}',
-                phone: '{{ phone }}',
-                city: '{{ city }}',
-                postalCode: '{{ postal_code }}',
-                countryCode: '{{ country_code|upper }}'
+
+            const verificationResult = await payments.verifyBuyer(sourceToken, verificationDetails);
+
+            if (verificationResult && verificationResult.token) {
+                verificationToken = String(verificationResult.token).trim();
+            } else {
+                console.error('Square Buyer Verification failed or was cancelled.');
+                alert('Payment verification failed. Please complete the OTP check or try another payment method.');
+                if (triggerBtn) triggerBtn.disabled = false;
+                return;
             }
+        }
+
+        const postData = {
+            source_id: String(sourceToken).trim()
         };
 
-        {% if country_code|upper != "GB" and state %}
-        verificationDetails.billingContact.state = '{{ state }}';
-        {% endif %}
-
-        const verificationResult = await payments.verifyBuyer(sourceToken, verificationDetails);
-
-        if (verificationResult && verificationResult.token) {
-            $.ajax({
-                url: '{{ squareup_process_payment }}',
-                type: 'post',
-                data: { 
-                    source_id: String(sourceToken).trim(),
-                    verification_token: String(verificationResult.token).trim()
-                },
-                dataType: 'json',
-                success: function(json) {
-                    if (json['error']) {
-                        alert(json['error']);
-                        if (triggerBtn) triggerBtn.disabled = false;
-                    } else if (json['redirect']) {
-                        location = json['redirect'];	
-                    }
-                },
-                error: function(xhr, ajaxOptions, thrownError) {
-                    console.error(xhr.responseText);
-                    alert(thrownError + "\r\n" + xhr.statusText + "\r\n" + xhr.responseText);
-                    if (triggerBtn) triggerBtn.disabled = false;
-                }
-            });
-        } else {
-            console.error('Square Buyer Verification failed or was cancelled.');
-            alert('Payment verification failed. Please complete the OTP check or try another payment method.');
-            if (triggerBtn) triggerBtn.disabled = false;
+        if (verificationToken) {
+            postData.verification_token = verificationToken;
         }
+
+        $.ajax({
+            url: '{{ squareup_process_payment }}',
+            type: 'post',
+            data: postData,
+            dataType: 'json',
+            success: function(json) {
+                if (json['error']) {
+                    alert(json['error']);
+                    if (triggerBtn) triggerBtn.disabled = false;
+                } else if (json['redirect']) {
+                    location = json['redirect'];	
+                }
+            },
+            error: function(xhr, ajaxOptions, thrownError) {
+                console.error(xhr.responseText);
+                alert(thrownError + "\r\n" + xhr.statusText + "\r\n" + xhr.responseText);
+                if (triggerBtn) triggerBtn.disabled = false;
+            }
+        });
     }
 
     async function initializeSquare() {
         try {
             const payments = Square.payments('{{ application_id }}', '{{ location_id }}');
 
-            {% if intent != 'STORE' and (enable_google_pay or enable_apple_pay) %}
+            {% if intent != 'STORE' and (enable_google_pay or enable_apple_pay or enable_afterpay or enable_cash_app_pay) %}
             // 1. Initialize Shared PaymentRequest for Digital Wallets
             const paymentRequest = payments.paymentRequest({
                 countryCode: '{{ country_code|upper }}',
-                currencyCode: '{{ currency }}',
+                currencyCode: '{{ currency|upper }}',
                 total: {
                     amount: '{{ amount|default("0.00") }}',
                     label: '{{ store_name|default("Order Total")|e("js") }}'
@@ -152,9 +185,96 @@
             }
             {% endif %}
 
+            {% if enable_afterpay and currency|upper in ['GBP', 'USD', 'CAD', 'AUD', 'NZD'] %}
+            // 4. Initialize Clearpay / Afterpay
+            try {
+                const afterpayPaymentRequest = payments.paymentRequest({
+                    countryCode: '{{ country_code|upper }}',
+                    currencyCode: '{{ currency|upper }}',
+                    requestShippingContact: true,
+                    total: {
+                        amount: '{{ amount|default("0.00") }}',
+                        label: '{{ store_name|default("Order Total")|e("js") }}'
+                    }
+                });
+
+                afterpayPaymentRequest.addEventListener('afterpay_shippingaddresschanged', () => {
+                    return {
+                        shippingOptions: [
+                            {
+                                id: 'opencart-shipping',
+                                label: '{{ shipping_method_title|default("Standard Shipping")|e("js") }}',
+                                amount: '{{ shipping_amount|default("0.00") }}',
+                                total: {
+                                    amount: '{{ amount|default("0.00") }}',
+                                    label: '{{ store_name|default("Order Total")|e("js") }}'
+                                }
+                            }
+                        ]
+                    };
+                });
+
+                const afterpay = await payments.afterpayClearpay(afterpayPaymentRequest);
+                await afterpay.attach('#afterpay-button');
+
+                document.getElementById('afterpay-button').addEventListener('click', async (event) => {
+                    event.preventDefault();
+                    event.stopPropagation();
+                    try {
+                        const result = await afterpay.tokenize();
+                        if (result.status === 'OK') {
+                            await processSquareToken(payments, result.token, null, false);
+                        } else if (result.status !== 'Cancel') {
+                            console.error('Clearpay / Afterpay tokenization error:', result.errors);
+                        }
+                    } catch (e) {
+                        console.error('Clearpay / Afterpay error:', e);
+                    }
+                });
+            } catch (e) {
+                console.warn('Clearpay / Afterpay unavailable for this order:', e);
+                const apEl = document.getElementById('afterpay-button');
+                if (apEl) apEl.style.display = 'none';
+            }
             {% endif %}
 
-            // 4. Initialize Standard Card Form
+            {% if enable_cash_app_pay and currency|upper == 'USD' %}
+            // 5. Initialize Cash App Pay (USD only, event-driven)
+            try {
+                const cashAppPay = await payments.cashAppPay(paymentRequest, {
+                    redirectURL: window.location.href,
+                    referenceId: '{{ order_id|default("")|e("js") }}'
+                });
+
+                cashAppPay.addEventListener('ontokenization', async (event) => {
+                    const { tokenResult, error } = event.detail;
+                    if (error) {
+                        console.error('Cash App Pay error:', error);
+                        return;
+                    }
+                    if (tokenResult.status === 'OK') {
+                        await processSquareToken(payments, tokenResult.token, null, false);
+                    } else if (tokenResult.status !== 'Cancel') {
+                        console.error('Cash App Pay tokenization failed:', tokenResult.errors);
+                    }
+                });
+
+                await cashAppPay.attach('#cash-app-pay-button', {
+                    shape: 'semiround',
+                    width: 'full',
+                    size: 'medium',
+                    theme: 'dark'
+                });
+            } catch (e) {
+                console.warn('Cash App Pay unavailable:', e);
+                const capEl = document.getElementById('cash-app-pay-button');
+                if (capEl) capEl.style.display = 'none';
+            }
+            {% endif %}
+
+            {% endif %}
+
+            // 6. Initialize Standard Card Form
             const card = await payments.card();
             await card.attach('#card-container');
 
