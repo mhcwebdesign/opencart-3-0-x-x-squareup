@@ -63,19 +63,19 @@ if (!document.querySelector('link[href*="squareup.css"]')) {
                 customerInitiated: true,
                 sellerKeyedIn: false,
                 billingContact: {
-                    addressLines: ['{{ address_line_1 }}'{% if address_line_2 %},'{{ address_line_2 }}'{% endif %}],
-                    familyName: '{{ family_name }}',
-                    givenName: '{{ given_name }}',
+                    addressLines: ['{{ address_line_1|e('js') }}'{% if address_line_2 %},'{{ address_line_2|e('js') }}'{% endif %}],
+                    familyName: '{{ family_name|e('js') }}',
+                    givenName: '{{ given_name|e('js') }}',
                     email: '{{ email }}',
                     phone: '{{ phone }}',
-                    city: '{{ city }}',
-                    postalCode: '{{ postal_code }}',
+                    city: '{{ city|e('js') }}',
+                    postalCode: '{{ postal_code|e('js') }}',
                     countryCode: '{{ country_code|upper }}'
                 }
             };
 
             {% if country_code|upper != "GB" and state %}
-            verificationDetails.billingContact.state = '{{ state }}';
+            verificationDetails.billingContact.state = '{{ state|e('js') }}';
             {% endif %}
 
             const verificationResult = await payments.verifyBuyer(sourceToken, verificationDetails);
@@ -99,7 +99,7 @@ if (!document.querySelector('link[href*="squareup.css"]')) {
         }
 
         $.ajax({
-            url: '{{ squareup_process_payment }}',
+            url: '{{ squareup_process_payment|e('js') }}',
             type: 'post',
             data: postData,
             dataType: 'json',

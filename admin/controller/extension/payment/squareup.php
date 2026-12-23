@@ -1258,8 +1258,18 @@ class ControllerExtensionPaymentSquareup extends Controller {
 			return false;
 		}
 
-		$file_content = @file_get_contents('https://squareup.com');
-		if ($file_content === false || @file_put_contents($association_file, $file_content) === false) {
+		$ch = curl_init('https://squareup.com');
+		curl_setopt_array($ch, array(
+			CURLOPT_RETURNTRANSFER => true,
+			CURLOPT_FOLLOWLOCATION => true,
+			CURLOPT_CONNECTTIMEOUT => 10,
+			CURLOPT_TIMEOUT        => 20
+		));
+		$file_content = curl_exec($ch);
+		$http_code = (int)curl_getinfo($ch, CURLINFO_HTTP_CODE);
+		curl_close($ch);
+
+		if ($file_content === false || $http_code !== 200 || trim($file_content) === '' || @file_put_contents($association_file, $file_content) === false) {
 			$this->error['warning'] = $this->language->get('error_apple_pay_file');
 			return false;
 		}
