@@ -212,7 +212,7 @@
                                     </div>
                                 </div>                                
                             </fieldset>
-                            <fieldset id="capture_settings" {% if not payment_squareup_quick_pay %} style="display: none;" {% endif %}> 
+                            <fieldset id="capture_settings"{% if payment_squareup_quick_pay %} style="display: none;" {% endif %}> 
                                 <legend>{{ text_capture_section_heading }}</legend>
                                 <div class="form-group">
                                     <label class="col-sm-2 control-label" for="dropdown_payment_squareup_delay_capture">{{ text_delay_capture_label }}</label>
