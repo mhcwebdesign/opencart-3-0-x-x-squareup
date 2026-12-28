@@ -70,11 +70,11 @@ if (!document.querySelector('link[href*="squareup.css"]')) {
                     phone: '{{ phone }}',
                     city: '{{ city|e('js') }}',
                     postalCode: '{{ postal_code|e('js') }}',
-                    countryCode: '{{ country_code|upper }}'
+                    countryCode: '{{ billing_country_code|upper }}'
                 }
             };
 
-            {% if country_code|upper != "GB" and state %}
+            {% if billing_country_code|upper != "GB" and state %}
             verificationDetails.billingContact.state = '{{ state|e('js') }}';
             {% endif %}
 

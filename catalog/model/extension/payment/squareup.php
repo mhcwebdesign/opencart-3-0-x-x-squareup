@@ -594,4 +594,34 @@ class ModelExtensionPaymentSquareup extends Model {
 
 		return array($amount, $currency);
 	}
+
+	public function getMerchantCountryCode(): string {
+		$is_sandbox   = (bool)$this->config->get('payment_squareup_enable_sandbox');
+		$location_id  = (string)$this->config->get($is_sandbox ? 'payment_squareup_sandbox_location_id' : 'payment_squareup_location_id');
+		$access_token = (string)$this->config->get($is_sandbox ? 'payment_squareup_sandbox_token' : 'payment_squareup_access_token');
+
+		if ($location_id === '' || $access_token === '') {
+			return '';
+		}
+
+		$cache_key = 'squareup.location_country.' . ($is_sandbox ? 'sandbox.' : 'live.') . preg_replace('/[^a-zA-Z0-9_-]/', '', $location_id);
+		$cached = $this->cache->get($cache_key);
+		if (is_string($cached) && $cached !== '') {
+			return $cached;
+		}
+
+		try {
+			$country_code = '';
+			$this->load->library('squareup');
+			$location = $this->squareup->retrieveLocation($access_token, $location_id);
+			if (!empty($location['country'])) {
+				$country_code = strtoupper((string)$location['country']);
+				$this->cache->set($cache_key, $country_code);
+			}
+		} catch (\Throwable $e) {
+			$country_code = '';
+		}
+
+		return $country_code;
+	}
 }

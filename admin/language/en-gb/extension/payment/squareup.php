@@ -80,7 +80,6 @@ $_['text_edit_heading']                                 = 'Edit Square';
 $_['text_enable_sandbox_label']                         = 'Enable sandbox mode';
 $_['text_executables']                                  = 'CRON execution methods';
 $_['text_extension']                                    = 'Extensions';
-$_['text_extension_status']                             = 'Extension status';
 $_['text_extension_status_disabled']                    = 'Disabled'; 
 $_['text_extension_status_enabled']                     = 'Enabled'; 
 $_['text_insert_amount']                                = 'Please insert the refund amount. Maximum: %s in %s:';
@@ -148,6 +147,7 @@ $_['squareup_status_comment_voided']                    = 'The card payment was 
 $_['squareup_status_comment_failed']                    = 'The card payment failed.';
 
 // Entry
+$_['entry_extension_status']                            = 'Extension status';
 $_['entry_opencart_order_id']                           = 'OpenCart Order ID';
 $_['entry_total']                                       = 'Total';
 $_['entry_geo_zone']                                    = 'Geo Zone';

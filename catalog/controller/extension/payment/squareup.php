@@ -55,11 +55,19 @@ class ControllerExtensionPaymentSquareup extends Controller {
 		$data['city'] = $order_info['payment_city'];
 		$data['state'] = $order_info['payment_zone'];
 		$data['postal_code'] = $order_info['payment_postcode'];
-		$data['country_code'] = $order_info['payment_iso_code_2'];
+		$data['billing_country_code'] = $order_info['payment_iso_code_2'];
 		$data['is_sandbox'] = $this->config->get('payment_squareup_enable_sandbox');
 		$data['currency'] = $currency;
 		$data['amount'] = $this->currency->format($amount, $currency, 1, false);
 		$data['store_name'] = html_entity_decode($this->config->get('config_name'), ENT_QUOTES, 'UTF-8');
+
+		$data['country_code'] = $this->model_extension_payment_squareup->getMerchantCountryCode();
+		if ($data['country_code']=='') {
+			$this->load->model('localisation/country');
+			$country = $this->model_localisation_country->getCountry($this->config->get('config_country_id'));
+			$data['country_code'] = $country['iso_code_2'];
+		}
+
 		$data['enable_google_pay'] = (bool)$this->config->get('payment_squareup_enable_google_pay');
 		$data['enable_apple_pay'] = (bool)$this->config->get('payment_squareup_enable_apple_pay');
 		$data['enable_afterpay'] = (bool)$this->config->get('payment_squareup_enable_afterpay');
@@ -685,6 +693,8 @@ class ControllerExtensionPaymentSquareup extends Controller {
 	}
 
 	public function webhook() {
+		// see https://developer.squareup.com/reference/square/payments-api/webhooks/payment.updated
+
 		$raw_body = file_get_contents('php://input');
 		$signature_header = isset($this->request->server['HTTP_X_SQUARE_HMACSHA256_SIGNATURE'])
 			? $this->request->server['HTTP_X_SQUARE_HMACSHA256_SIGNATURE']

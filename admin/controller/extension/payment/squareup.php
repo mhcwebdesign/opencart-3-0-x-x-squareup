@@ -57,6 +57,7 @@ class ControllerExtensionPaymentSquareup extends Controller {
 				$previous_setting['payment_squareup_sandbox_location_id'] = $first_location_id;
 			}
 
+			$previous_setting = array_map(static fn($v) => $v ?? '', $previous_setting);
 			$this->model_setting_setting->editSetting('payment_squareup', $previous_setting);
 		} catch (\Squareup\Exception $e) {
 			$this->pushAlert(array(
@@ -99,14 +100,14 @@ class ControllerExtensionPaymentSquareup extends Controller {
 		$data['error_cron_acknowledge']             = $this->getValidationError('cron_acknowledge');
 
 		$default_content_security_policy  = "default-src 'self';\n";
-		$default_content_security_policy .= "script-src 'self' https://js.squareup.com https://js.squareupsandbox.com https://web.squarecdn.com https://sandbox.web.squarecdn.com https://*.squarecdn.com https://google.com https://google.com https://www.gstatic.com https://cdn-apple.com https://afterpay.com https://*.afterpay.com https://clearpay.co.uk https://*.clearpay.co.uk https://cash.app https://*.cash.app 'unsafe-inline' 'unsafe-eval';\n";
-		$default_content_security_policy .= "style-src 'self' https://js.squareup.com https://js.squareupsandbox.com https://web.squarecdn.com https://sandbox.web.squarecdn.com https://*.squarecdn.com https://fonts.googleapis.com https://afterpay.com https://*.afterpay.com https://clearpay.co.uk https://*.clearpay.co.uk https://cash.app https://*.cash.app 'unsafe-inline';\n";
-		$default_content_security_policy .= "font-src 'self' https://fonts.gstatic.com https://square-fonts-production-f.squarecdn.com https://d1g145x70srn7h.cloudfront.net https://cash-f.squarecdn.com https://*.squarecdn.com;\n";
-		$default_content_security_policy .= "img-src 'self' data: https://js.squareup.com https://js.squareupsandbox.com https://web.squarecdn.com https://sandbox.web.squarecdn.com https://*.squarecdn.com https://www.gstatic.com https://google.com https://cdn-apple.com https://afterpay.com https://*.afterpay.com https://clearpay.co.uk https://*.clearpay.co.uk https://cash.app https://*.cash.app;\n";
-		$default_content_security_policy .= "frame-src 'self' https://js.squareup.com https://js.squareupsandbox.com https://web.squarecdn.com https://sandbox.web.squarecdn.com https://*.squarecdn.com https://connect.squareup.com https://connect.squareupsandbox.com https://api.squareupsandbox.com https://api.squareup.com https://google.com https://google.com https://apple.com https://*.apple.com https://afterpay.com https://*.afterpay.com https://clearpay.co.uk https://*.clearpay.co.uk https://cash.app https://*.cash.app;\n";
-		$default_content_security_policy .= "connect-src 'self' https://connect.squareup.com https://connect.squareupsandbox.com https://pci-connect.squareup.com https://pci-connect.squareupsandbox.com https://*.squareup.com https://*.squareupsandbox.com https://*.squarecdn.com https://google.com https://google.com https://www.gstatic.com https://apple.com https://*.apple.com https://afterpay.com https://*.afterpay.com https://clearpay.co.uk https://*.clearpay.co.uk https://cash.app https://*.cash.app;\n";
+		$default_content_security_policy .= "script-src 'self' https://*.squareup.com https://*.squareupsandbox.com https://*.squarecdn.com https://google.com https://*.google.com https://*.gstatic.com https://*.apple.com https://cdn-apple.com https://afterpay.com https://*.afterpay.com https://clearpay.co.uk https://*.clearpay.co.uk https://cash.app https://*.cash.app 'unsafe-inline' 'unsafe-eval';\n";
+		$default_content_security_policy .= "style-src 'self' https://*.squareup.com https://*.squareupsandbox.com https://*.squarecdn.com https://googleapis.com https://afterpay.com https://*.afterpay.com https://clearpay.co.uk https://*.clearpay.co.uk https://cash.app https://*.cash.app 'unsafe-inline';\n";
+		$default_content_security_policy .= "font-src 'self' https://*.gstatic.com https://*.cloudfront.net https://*.squarecdn.com;\n";
+		$default_content_security_policy .= "img-src 'self' data: https://*.squareup.com https://*.squareupsandbox.com https://*.squarecdn.com https://*.gstatic.com https://google.com https://*.google.com https://*.apple.com https://cdn-apple.com https://afterpay.com https://*.afterpay.com https://clearpay.co.uk https://*.clearpay.co.uk https://cash.app https://*.cash.app;\n";
+		$default_content_security_policy .= "frame-src 'self' https://*.squareup.com https://*.squareupsandbox.com https://*.squarecdn.com https://google.com https://*.google.com https://apple.com https://*.apple.com https://afterpay.com https://*.afterpay.com https://clearpay.co.uk https://*.clearpay.co.uk https://cash.app https://*.cash.app;\n";
+		$default_content_security_policy .= "connect-src 'self' https://*.squareup.com https://*.squareupsandbox.com https://*.squarecdn.com https://google.com https://*.google.com https://*.gstatic.com https://apple.com https://*.apple.com https://afterpay.com https://*.afterpay.com https://clearpay.co.uk https://*.clearpay.co.uk https://cash.app https://*.cash.app;\n";
 		$default_content_security_policy .= "base-uri 'self';\n";
-		$default_content_security_policy .= "form-action 'self' https://api.squareupsandbox.com https://api.squareup.com;";
+		$default_content_security_policy .= "form-action 'self' https://*.squareup.com https://*.squareupsandbox.com;";
 
 		$data['payment_square_default_csp'] = $default_content_security_policy;
 
