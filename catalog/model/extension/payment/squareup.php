@@ -71,7 +71,7 @@ class ModelExtensionPaymentSquareup extends Model {
 	}
 
 	public function addPayment($payment, $merchant_id, $order_id, $user_agent = '', $ip = '') {
-		$p = isset($payment['payment']) ? $payment['payment'] : $payment;
+		$p = $payment['payment'];
 
 		$card_fingerprint = '';
 		if (!empty($p['card_details']['card']['fingerprint'])) {
